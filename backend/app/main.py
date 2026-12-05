@@ -12,13 +12,15 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.app import db
+from backend.app.limits import BodySizeLimitMiddleware
 from backend.app.api.v1 import actions, ai, auth, demo, devices, entities, events, honeypot, incidents, zones
 from backend.app.services.realtime import hub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 ERROR_CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found",
-               409: "conflict", 422: "validation_error"}
+               409: "conflict", 413: "payload_too_large", 422: "validation_error",
+               429: "too_many_requests"}
 
 
 @asynccontextmanager
@@ -34,13 +36,16 @@ app = FastAPI(title="MaxTotalSec API", version="1.0", lifespan=lifespan)
 
 # Console (Vite on :5173) and the phone app call us from other origins. Demo: allow all.
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# Added LAST = runs FIRST (outermost): oversized bodies get 413 before CORS, routing or auth.
+app.add_middleware(BodySizeLimitMiddleware)
 
 
 # Contract error format: { "error": "code", "message": "human readable" }
 @app.exception_handler(StarletteHTTPException)
 async def http_error(request: Request, exc: StarletteHTTPException):
+    # Keep the exception's headers (e.g. Retry-After on 429, WWW-Authenticate on 401).
     return JSONResponse({"error": ERROR_CODES.get(exc.status_code, "error"), "message": str(exc.detail)},
-                        status_code=exc.status_code)
+                        status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
 
 @app.exception_handler(RequestValidationError)

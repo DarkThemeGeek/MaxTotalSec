@@ -163,7 +163,17 @@ export async function getOrCreatePhoneKeyPair(): Promise<SigningKeyPair> {
   return keyPairFromSeedHex(seedHex);
 }
 
-async function sha256Hex(text: string): Promise<string> {
+/**
+ * Hash for the local PIN check.
+ * - Native: SHA-256 via expo-crypto.
+ * - Web: SHA-512 via TweetNaCl (pure JavaScript). expo-crypto uses the browser's WebCrypto
+ *   (crypto.subtle), which browsers only allow on https or localhost, so a phone opening
+ *   http://<laptop IP>:8090 would fail. Web PIN hashes live in memory for one page load only,
+ *   so using another hash there can't clash with anything stored.
+ */
+async function pinHashHex(text: string): Promise<string> {
+  // salt (hex) + ":" + PIN (digits) is plain ASCII, so messageToBytes is enough.
+  if (Platform.OS === 'web') return bytesToHex(nacl.hash(messageToBytes(text)));
   return Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, text);
 }
 
@@ -189,13 +199,13 @@ export async function checkOrEnrollPin(
 
   if (!stored) {
     const salt = bytesToHex(randomBytes(16));
-    const hash = await sha256Hex(`${salt}:${pin}`);
+    const hash = await pinHashHex(`${salt}:${pin}`);
     await setStoredItem(storageKey, JSON.stringify({ salt, hash }));
     return { ok: true, enrolled: true };
   }
 
   const { salt, hash } = JSON.parse(stored) as { salt: string; hash: string };
-  const candidate = await sha256Hex(`${salt}:${pin}`);
+  const candidate = await pinHashHex(`${salt}:${pin}`);
   const ok = candidate === hash;
   return { ok, enrolled: false, reason: ok ? undefined : 'Incorrect PIN' };
 }
