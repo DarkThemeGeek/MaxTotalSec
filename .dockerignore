@@ -1,0 +1,10 @@
+.git
+.idea
+.vscode
+.venv
+**/__pycache__
+models
+node_modules
+mobile
+console
+.env
