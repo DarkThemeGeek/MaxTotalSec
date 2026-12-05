@@ -205,13 +205,24 @@ def main():
     ]
     reset_travel_memory()   # start the demo with a clean location history
     print("\n=== Backend examples (Andrei) ===")
+    scored = []
     for e in backend_examples:
         r = analyze_event(e)
+        scored.append({**e, "final": r["final"], "reasons": r["reasons"]})
         print(f"{e['timestamp']} {e['event_type']} {e['details']['city']}  (event_id {r['event_id'][:8]}...)")
         print(f"    anomaly {r['anomaly']:5}  rule {r['rule']:3}  FINAL {r['final']:5}")
         print(f"    rules fired: {r['rules_fired'] or '-'}")
         for reason in r["reasons"]:
             print(f"    - {reason}")
+
+    # 4. Incident summary for the two Andrei events (template if no ANTHROPIC_API_KEY).
+    from ai.summarize import summarize
+    incident = {"id": "INC-042", "user": "u-andrei",
+                "title": "Badge-in followed by VPN login from another continent",
+                "score": max(s["final"] for s in scored), "layers": ["physical", "digital"],
+                "events": scored}
+    print("\n=== Incident summary ===")
+    print(summarize(incident))
 
 
 # Only runs when executed directly, NOT when the backend imports this file.

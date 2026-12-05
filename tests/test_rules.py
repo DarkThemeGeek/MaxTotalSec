@@ -6,14 +6,12 @@ Run from the project root:
 
 import json
 import tempfile
-from pathlib import Path
 
 from ai import rules
 from ai.rules import reload_travel_memory, reset_travel_memory, rule_score
 
-# Keep the test's location memory away from the real models/last_locations.json.
-rules.LOCATIONS_PATH = Path(tempfile.mkdtemp()) / "last_locations.json"
-reload_travel_memory()
+# Keep the test's memories (locations, big downloads) away from the real models/ folder.
+rules.use_memory_dir(tempfile.mkdtemp())
 
 NORMAL = {"download_ratio": 1.2, "new_country": 0, "new_device": 0, "unusual_weekend": 0}
 

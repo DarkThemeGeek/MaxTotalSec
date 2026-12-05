@@ -38,5 +38,10 @@ def normalize(event: dict) -> dict:
     if "success" in details and "result" not in details:
         details["result"] = "granted" if details["success"] else "denied"
 
+    # 4. Uploads: size_mb -> upload_mb, so the AI doesn't mistake an upload for a download
+    #    (features.py reads size_mb as "download size").
+    if event["event_type"] == "file_upload" and "size_mb" in details:
+        details["upload_mb"] = details.pop("size_mb")
+
     event["details"] = details
     return event

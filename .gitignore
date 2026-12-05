@@ -24,3 +24,6 @@ dist/
 # OS
 Thumbs.db
 .DS_Store
+
+# AI summary logs (LLM inputs/outputs)
+logs/
