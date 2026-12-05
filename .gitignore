@@ -1,0 +1,16 @@
+# Python virtual environment and caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Secrets (API keys). Keep .env.example tracked as a template.
+.env
+.env.*
+!.env.example
+
+# Trained model files (rebuilt by train())
+models/
+
+# macOS
+.DS_Store
