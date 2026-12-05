@@ -20,3 +20,12 @@ class Settings:
 
 
 settings = Settings()
+
+
+@dataclass(frozen=True)
+class AuthSettings:
+    jwt_secret: str = os.getenv("JWT_SECRET", "change-me-for-demo")
+    token_hours: int = int(os.getenv("TOKEN_HOURS", "12"))
+
+
+auth_settings = AuthSettings()

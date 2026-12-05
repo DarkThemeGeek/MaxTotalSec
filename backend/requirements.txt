@@ -2,7 +2,8 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
 pydantic>=2.7
-psycopg[binary]>=3.2
+psycopg[binary,pool]>=3.2
 paho-mqtt>=2.1
 PyJWT>=2.9
 httpx>=0.27
+anthropic>=0.40   # optional: real LLM summaries when ANTHROPIC_API_KEY is set

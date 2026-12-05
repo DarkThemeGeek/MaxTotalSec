@@ -48,7 +48,8 @@ def _incident_title(event: dict, analysis: dict) -> str:
 
 
 def _correlate(conn, event: dict, risk: float | None, analysis: dict) -> dict | None:
-    """Red event -> open an incident (or join the open one). Amber event -> join an open one."""
+    """Red event -> open an incident (or join the open one). Amber event -> join an open one.
+    The returned incident has an extra key "is_new" (True when this event opened it)."""
     if risk is None:
         return None
     etype, eid = event["entity"]["type"], event["entity"]["id"]
@@ -72,13 +73,15 @@ def _correlate(conn, event: dict, risk: float | None, analysis: dict) -> dict | 
                                         etype, eid, layers, at)
             for row in earlier:
                 incidents.link_event(conn, incident["id"], row["id"])
+            incidents.link_event(conn, incident["id"], event["id"])
+            return {**incident, "is_new": True}
     elif risk >= settings.amber_threshold and open_incident:
         incident = incidents.attach(conn, open_incident["id"], round(risk), layer, at, new_title)
     else:
         return None
 
     incidents.link_event(conn, incident["id"], event["id"])
-    return incident
+    return {**incident, "is_new": False}
 
 
 def ingest(conn, topic: str, payload) -> tuple[dict | None, dict | None]:

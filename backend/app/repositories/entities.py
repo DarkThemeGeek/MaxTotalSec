@@ -26,3 +26,17 @@ def refresh_risk(conn, entity_type: str, entity_id: str, at: datetime) -> None:
         """,
         {"t": entity_type, "i": entity_id, "at": at},
     )
+
+
+def list_entities(conn, entity_type: str | None = None) -> list[dict]:
+    if entity_type:
+        return conn.execute(
+            "SELECT * FROM entities WHERE type = %s ORDER BY risk_score DESC, id", (entity_type,)
+        ).fetchall()
+    return conn.execute("SELECT * FROM entities ORDER BY risk_score DESC, type, id").fetchall()
+
+
+def get(conn, entity_type: str, entity_id: str) -> dict | None:
+    return conn.execute(
+        "SELECT * FROM entities WHERE type = %s AND id = %s", (entity_type, entity_id)
+    ).fetchone()

@@ -123,3 +123,16 @@ Scenario scripts send their own `timestamp` (e.g. 02:00 UTC) so we never wait fo
   `docker compose run --rm worker python -m simulator.impossible_travel --date 2026-12-05`,
   then `docker compose logs worker --tail 6`.
   Expected: badge_in amber (~58), vpn_login 85, one "Impossible travel" incident.
+
+## API status (Step 3)
+- Service `api` in docker-compose, port 8000, docs at http://localhost:8000/docs
+- Demo logins: analyst/analyst123, responder/responder123, admin/admin123 (`backend/app/security.py`)
+- WebSocket: `ws://localhost:8000/api/v1/events/stream?token=<JWT>` sends `{"type": "event"|"incident"|"action", "data": {...}}`
+- The worker proposes actions for every incident (revoke_session, disable_badge if physical, block_ip if external IP),
+  always `pending_approval`; push notifications go to registered Expo tokens.
+- `POST /api/v1/ai/summarize/{incident_id}` calls `ai.summarize.summarize()` and stores the text on the incident.
+  `ANTHROPIC_API_KEY` in `.env` (never committed) = Claude writes it; empty = offline template.
+- Scenarios: `python -m simulator.impossible_travel` (Andrei, Cluj -> Sao Paulo) and
+  `python -m simulator.insider` (Elena: late login -> 800 MB download -> upload to chatgpt.com -> honeytoken).
+  Run them with `docker compose run --rm worker python -m simulator.<name>`.
+- Not done yet: `/entities/.../baseline`, `/risk/retrain`, honeypot endpoints.
