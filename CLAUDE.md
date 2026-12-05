@@ -97,3 +97,16 @@ requirements.txt
 - Never commit secrets (API keys) – use environment variables / a `.env` file listed in `.gitignore`.
 - Keep functions importable by the backend (no code that runs on import except definitions).
 - Add a small test for each public function.
+
+## Collaboration and Git rules
+- **Files I own (only change these):** `ai/`, `tests/`, `data/`, `docs/users.json`, `docs/AI_INPUT.md`, root `CLAUDE.md`.
+- **Never edit:** `backend/`, `db/`, `docker-compose.yml`, `backend/CLAUDE.md`, `docs/API_CONTRACT.md`.
+  If a task needs a change there, stop and tell me what to ask the backend teammate instead.
+- **`.gitignore` is shared:** only append lines at the end; never remove or reorder lines.
+- **Keep the public API stable:** `train(entities, events)`, `score_event(event) -> float`,
+  `analyze_event(event) -> dict`, `explain(event) -> list[str]`, `summarize(incident) -> str`.
+  If a signature or the event fields the AI reads change, update `docs/AI_INPUT.md` and warn me
+  clearly, so I can tell the backend teammate before pushing.
+- **No git writes:** never run `git commit`, `push`, `merge` or any destructive git command
+  (reset, rebase, checkout of files, clean, force push, branch delete). I do that myself.
+- **After each change:** run all tests and tell me whether they pass.
