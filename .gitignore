@@ -1,12 +1,19 @@
-# secrets
+# Secrets (API keys). Keep .env.example tracked as a template.
 .env
+.env.*
+!.env.example
 
-# python
+# Python
 .venv/
 __pycache__/
 *.pyc
+.pytest_cache/
+.ipynb_checkpoints/
 
-# node
+# Trained model files (rebuilt by train() at backend startup)
+models/
+
+# Node
 node_modules/
 dist/
 
