@@ -1,0 +1,4 @@
+requests==2.32.*
+paho-mqtt==2.1.*
+psycopg[binary]==3.2.*
+pytest==8.*
