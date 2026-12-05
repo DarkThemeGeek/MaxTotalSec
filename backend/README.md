@@ -1,4 +1,7 @@
-# MaxTotalSec Backend — Physical Event Consumer
+# MaxTotalSec Backend — Physical Event Consumer (legacy)
+
+> The current phone app is Bluetooth-only and does not publish MQTT events.
+> This consumer is kept for reference and is not started by `start-all.sh`.
 
 This is the bridge between the phone app and the security AI. It subscribes to
 the MQTT event bus, validates each event, stores it, and exposes it to the AI

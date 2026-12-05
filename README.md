@@ -3,6 +3,44 @@
 Project for PoliHack V.20 — integrated security demo: digital honeypots,
 AI-driven behavioral analysis, and a Bluetooth physical layer.
 
+## What runs today
+
+The phone app is **Bluetooth-only**: pick a demo user, enter a PIN, and run an
+Ed25519 challenge-response handshake with a badge reader (proximity
+verification). Threat signals are shown locally on the phone. There is no MQTT
+event bus and no event feed anymore.
+
+`backend/` and `mobile/mosquitto.conf` are leftovers from the earlier MQTT
+design. They are kept for reference but are **not started** by the scripts.
+
+## One-command startup (Linux / macOS)
+
+From a shell, in this folder:
+
+```bash
+./start-all.sh
+```
+
+This installs dependencies on first run (`npm install` in `mobile/`) and starts
+Expo in this terminal with a QR code to scan in **Expo Go**. Expo Go runs the
+app in simulation mode, so no Bluetooth hardware is needed.
+
+```bash
+./start-all.sh --expo-port 8084          # custom Expo port
+./start-all.sh --tunnel                  # phone on a different network
+./start-all.sh --no-install              # skip npm install
+```
+
+To stop it, press Ctrl+C in that terminal, or from another terminal:
+
+```bash
+./stop-all.sh                            # stop Expo on port 8083
+./stop-all.sh --port 8084 --all          # custom port / any Expo server
+```
+
+Phone and computer must be on the same Wi-Fi for LAN mode. Node.js 18+ and npm
+are required.
+
 ## One-command startup (Windows)
 
 From PowerShell, in this folder:
@@ -11,73 +49,62 @@ From PowerShell, in this folder:
 .\start-all.ps1
 ```
 
-This starts the whole demo stack:
-1. **Mosquitto MQTT broker** (Docker, ports 1883 + 9001)
-2. **Backend physical event consumer** in a new window (live event feed + SQLite store)
-3. **Expo dev server** in this window — scan the QR code with Expo Go
+This starts the Expo dev server in this window — scan the QR code with Expo Go.
+Use `.\start-all.ps1 -Tunnel` if the phone is on a different network. Stop with
+Ctrl+C or `.\stop-all.ps1`.
 
-Phone and PC must be on the same Wi-Fi (LAN mode auto-detects the broker IP).
-If the phone is on a different network, use tunnel mode with a public broker:
-
-```powershell
-.\start-all.ps1 -Tunnel -BrokerUrl "wss://your-public-broker:8084/mqtt"
-```
-
-To stop everything:
-
-```powershell
-.\stop-all.ps1
-```
-
-## Manual startup
-
-If you prefer to start each piece yourself:
+## Manual startup (any platform)
 
 ```bash
-# 1. Broker
-docker run -d --name max-total-sec-mqtt -p 1883:1883 -p 9001:9001 \
-  -v mobile/mosquitto.conf:/mosquitto/config/mosquitto.conf eclipse-mosquitto:2
-
-# 2. Backend consumer (terminal 1)
-cd backend
-pip install -r requirements.txt
-python physical_event_consumer.py --host 127.0.0.1 --port 1883
-
-# 3. Phone app (terminal 2)
 cd mobile
 npm install
 npx expo start --lan --port 8083
 ```
 
+## Expo Go vs. real Bluetooth
+
+- **Expo Go (default):** simulation mode. A virtual reader runs the same
+  Ed25519 challenge-response as real hardware. This is the demo path.
+- **Real BLE:** Expo Go does not contain the `react-native-ble-plx` native
+  module. You need a development build:
+
+  ```bash
+  cd mobile
+  npm install expo-dev-client
+  npx expo run:android
+  npx expo start --dev-client
+  ```
+
+  Also set `EXPO_PUBLIC_READER_PUBLIC_KEY` to the reader's Ed25519 public key
+  (see `mobile/tools/reader-keygen.js`). Do not install `expo-dev-client` when
+  using Expo Go: it makes the QR code a development-build URL that Expo Go
+  cannot open (it will just return to the Expo Go menu).
+
 ## Project layout
 
 ```
+├── start-all.sh           # One-command startup (Linux / macOS)
+├── stop-all.sh            # Stop Expo (Linux / macOS)
 ├── start-all.ps1          # One-command startup (Windows)
-├── stop-all.ps1           # Stop the stack
+├── stop-all.ps1           # Stop Expo (Windows)
 ├── mobile/                # React Native + Expo phone app (physical layer)
-│   ├── App.tsx
+│   ├── App.tsx            # Auth -> PhysicalLayer navigation
 │   ├── app.json
-│   ├── metro.config.js    # Forces mqtt browser bundle for React Native
-│   ├── mosquitto.conf
+│   ├── metro.config.js
 │   └── src/
-│       ├── config.ts      # Dynamic broker URL resolution
-│       ├── services/      # mqtt, bluetooth, event builders
-│       ├── screens/       # Auth, PhysicalLayer, Simulation
+│       ├── config.ts      # BLE UUIDs, policies, simulated users
+│       ├── services/      # BLE transport, challenge-response, crypto
+│       ├── screens/       # Auth, PhysicalLayer
 │       └── components/
-└── backend/               # Event consumer + AI-facing helpers
-    ├── physical_event_consumer.py
-    ├── requirements.txt
-    └── README.md
+└── backend/               # Legacy MQTT event consumer (unused by the app)
 ```
 
-## Data flow
+## Data flow (local, on the phone)
 
 ```
-Phone (Bluetooth auth) ──MQTT──> Mosquitto ──> physical_event_consumer.py
-                                                  ├──> events.db (SQLite)
-                                                  ├──> physical_events.jsonl
-                                                  └──> AI risk signal (stdout)
+Phone scans/connects to BLE reader
+  -> Ed25519 challenge-response + replay/signal checks
+  -> authenticated screen + locally displayed threat signals
 ```
 
-See `mobile/README.md` for phone app details and `backend/README.md` for how
-the AI consumes the events.
+See `mobile/README.md` for app details.

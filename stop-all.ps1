@@ -1,20 +1,19 @@
 <#
 .SYNOPSIS
-    MaxTotalSec - stop the demo stack started by start-all.ps1.
+    MaxTotalSec - stop the Expo dev server started by start-all.ps1.
+
+.DESCRIPTION
+    The app is Bluetooth-only, so there is no broker or backend process to stop.
+    You can also press Ctrl+C in the start-all.ps1 window.
 #>
 
-Write-Host "Stopping MaxTotalSec demo stack..." -ForegroundColor Cyan
+Write-Host "Stopping MaxTotalSec Expo dev server..." -ForegroundColor Cyan
 
-# Stop the Mosquitto container
-docker rm -f max-total-sec-mqtt 2>$null | Out-Null
-Write-Host "[Broker] Container stopped (if it was running)." -ForegroundColor Green
-
-# Stop the physical event consumer (match by command line)
-Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" |
-    Where-Object { $_.CommandLine -like "*physical_event_consumer.py*" } |
+Get-CimInstance Win32_Process -Filter "Name = 'node.exe'" |
+    Where-Object { $_.CommandLine -like "*expo*start*" } |
     ForEach-Object {
         Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-        Write-Host "[Backend] Stopped consumer PID $($_.ProcessId)." -ForegroundColor Green
+        Write-Host "[Expo] Stopped dev server PID $($_.ProcessId)." -ForegroundColor Green
     }
 
-Write-Host "Done. Close the Expo window manually (or press Ctrl+C in it)." -ForegroundColor Yellow
+Write-Host "Done." -ForegroundColor Yellow
