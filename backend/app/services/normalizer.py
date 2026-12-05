@@ -7,6 +7,7 @@ It tolerates the known differences between publishers:
 - severity as text ("high")               -> number (75)
 - camelCase detail keys (zoneId, userId)   -> snake_case (zone_id, user_id)
 - secsys/honeytoken/{id} topic            -> event_type "honeytoken_access", details.honeytoken = true
+- secsys/honeypot/{service} topic          -> details.honeypot = true, details.service = {service}
 Pure function: no database, no network. Anything unusable raises InvalidEvent.
 """
 
@@ -113,6 +114,12 @@ def normalize(topic: str, payload) -> dict:
         entity_type, entity_id = "user", str(details["user_id"])
     else:
         raise InvalidEvent("no entity.id and no details.userId")
+
+    # Honeypot topics: secsys/honeypot/{service}. Tag them so /honeypot/hits can find them.
+    if kind == "honeypot":
+        details["honeypot"] = True
+        if len(parts) >= 3:
+            details.setdefault("service", parts[2])
 
     # Event type (honeytoken topic implies it).
     event_type = payload.get("event_type")

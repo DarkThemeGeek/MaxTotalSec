@@ -3,17 +3,19 @@
 from datetime import datetime
 
 
-def find_open_for_entity(conn, entity_type: str, entity_id: str, since: datetime) -> dict | None:
-    """The newest not-resolved incident of this entity with activity since `since`."""
+def find_open_for_entity(conn, entity_type: str, entity_id: str, since: datetime,
+                         until: datetime | None = None) -> dict | None:
+    """The newest not-resolved incident of this entity with its last activity in [since, until]."""
     return conn.execute(
         """
         SELECT * FROM incidents
         WHERE entity_type = %s AND entity_id = %s
           AND status <> 'resolved' AND last_event_at >= %s
+          AND (%s::timestamptz IS NULL OR last_event_at <= %s::timestamptz)
         ORDER BY last_event_at DESC
         LIMIT 1
         """,
-        (entity_type, entity_id, since),
+        (entity_type, entity_id, since, until, until),
     ).fetchone()
 
 

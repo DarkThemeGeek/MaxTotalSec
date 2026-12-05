@@ -29,6 +29,7 @@ INPUT_TOPICS = ["secsys/physical/#", "secsys/digital/#", "secsys/honeypot/#", "s
 OUT_EVENTS = "secsys/internal/events"
 OUT_INCIDENTS = "secsys/internal/incidents"
 OUT_ACTIONS = "secsys/internal/actions"
+CONTROL_RETRAIN = "secsys/control/retrain"   # published by POST /api/v1/risk/retrain
 
 
 def _to_json(obj) -> str:
@@ -63,11 +64,18 @@ def main() -> None:
         if reason_code.is_failure:
             log.error("MQTT connect failed: %s", reason_code)
             return
-        for topic in INPUT_TOPICS:
+        for topic in INPUT_TOPICS + [CONTROL_RETRAIN]:
             client.subscribe(topic, qos=1)
         log.info("Connected to MQTT %s:%s, listening on %s", settings.mqtt_host, settings.mqtt_port, INPUT_TOPICS)
 
     def on_message(client, userdata, msg):
+        if msg.topic == CONTROL_RETRAIN:
+            try:
+                n = scoring.retrain(state["conn"])
+                client.publish("secsys/internal/control", _to_json({"retrained": True, "events": n}), qos=1)
+            except Exception:
+                log.exception("Retrain failed, keeping the old model")
+            return
         try:
             payload = json.loads(msg.payload.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):

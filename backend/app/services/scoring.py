@@ -40,3 +40,23 @@ def analyze(event: dict) -> dict:
     except Exception:
         log.exception("AI failed on event %s, storing it unscored", event.get("id"))
         return dict(UNSCORED)
+
+
+def retrain(conn) -> int:
+    """Retrain on the synthetic history + live events that were NOT suspicious (risk < amber),
+    so the model learns this week's normal behaviour without learning the attacks.
+    Called by the worker (the only process that scores). Returns how many events were used."""
+    global _ready
+    from ai.model import train
+    from backend.app.services.summaries import _event_for_ai
+
+    base = json.loads(Path(settings.training_data).read_text(encoding="utf-8"))
+    rows = conn.execute(
+        "SELECT * FROM events WHERE risk_score IS NOT NULL AND risk_score < %s ORDER BY timestamp",
+        (settings.amber_threshold,),
+    ).fetchall()
+    live = [{k: v for k, v in _event_for_ai(r).items() if k not in ("final", "reasons")} for r in rows]
+    train([], base + live)
+    _ready = True
+    log.info("AI retrained on %s synthetic + %s live normal events", len(base), len(live))
+    return len(base) + len(live)

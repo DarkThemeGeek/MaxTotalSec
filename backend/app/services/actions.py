@@ -105,10 +105,32 @@ def _notify_pending(conn, action: dict) -> None:
                 {"kind": "action_pending", "action_id": str(action["id"])})
 
 
+def _is_ip(value: str) -> bool:
+    import ipaddress
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+def _propose_for_source(conn, incident: dict) -> list[dict]:
+    """Incident about a device/IP (e.g. a honeypot scanner): propose blocking that IP."""
+    etype, eid = incident["entity_type"], incident["entity_id"]
+    since = incident["last_event_at"] - timedelta(minutes=settings.incident_window_min)
+    ip = eid if _is_ip(eid) else events.latest_ip_for_entity(conn, etype, eid, since)
+    if not ip or actions_repo.exists_open(conn, incident["id"], "block_ip", ip):
+        return []
+    return [actions_repo.create(conn, type="block_ip", target=ip, incident_id=incident["id"],
+                                reason="Source attacked our decoys: block it at the firewall",
+                                status="pending_approval", high_impact=False, reversible=True,
+                                requested_by="system")]
+
+
 def propose_for_incident(conn, incident: dict) -> list[dict]:
     """System-proposed responses for an incident. Always pending: a human approves them."""
     if incident["entity_type"] != "user":
-        return []
+        return _propose_for_source(conn, incident)
     user = incident["entity_id"]
     proposals = [("revoke_session", user, "Suspicious activity: end the user's active sessions")]
     if "physical" in (incident.get("layers") or []) and badges.is_active_for_user(conn, user):

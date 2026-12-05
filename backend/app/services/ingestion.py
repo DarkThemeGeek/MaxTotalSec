@@ -7,7 +7,7 @@ import logging
 from datetime import timedelta
 
 from backend.app.config import settings
-from backend.app.repositories import entities, events, incidents, zones
+from backend.app.repositories import entities, events, honeytokens, incidents, zones
 from backend.app.services import scoring
 from backend.app.services.normalizer import normalize, parse_timestamp
 
@@ -56,7 +56,8 @@ def _correlate(conn, event: dict, risk: float | None, analysis: dict) -> dict | 
     at = parse_timestamp(event["timestamp"])
     window_start = at - timedelta(minutes=settings.incident_window_min)
     layer = event["source_layer"]
-    open_incident = incidents.find_open_for_entity(conn, etype, eid, window_start)
+    window_end = at + timedelta(minutes=settings.incident_window_min)
+    open_incident = incidents.find_open_for_entity(conn, etype, eid, window_start, window_end)
 
     strong = (analysis.get("rule") or 0) >= STRONG_RULE
     new_title = _incident_title(event, analysis) if strong else None
@@ -101,6 +102,8 @@ def ingest(conn, topic: str, payload) -> tuple[dict | None, dict | None]:
 
     entities.refresh_risk(conn, event["entity"]["type"], event["entity"]["id"],
                           parse_timestamp(event["timestamp"]))
+    if event["details"].get("honeytoken_id"):
+        honeytokens.mark_triggered(conn, event["details"]["honeytoken_id"], parse_timestamp(event["timestamp"]))
     incident = _correlate(conn, event, risk, analysis)
 
     stored = {**event, "risk_score": risk, "reasons": reasons,

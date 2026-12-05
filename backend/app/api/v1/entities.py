@@ -6,7 +6,8 @@ from backend.app.db import get_conn
 from backend.app.repositories import entities as entities_repo
 from backend.app.repositories import events as events_repo
 from backend.app.repositories import incidents as incidents_repo
-from backend.app.security import current_user
+from backend.app.security import current_user, require
+from backend.app.services import bus
 
 router = APIRouter(tags=["entities"])
 EntityType = Literal["user", "device", "zone"]
@@ -34,3 +35,11 @@ def risk_scores(conn=Depends(get_conn), user=Depends(current_user)):
     """Current score per entity, highest first."""
     return [{"type": e["type"], "id": e["id"], "display_name": e["display_name"], "risk_score": e["risk_score"],
              "updated_at": e["updated_at"]} for e in entities_repo.list_entities(conn)]
+
+
+@router.post("/risk/retrain", status_code=202)
+def retrain(user=Depends(require("admin"))):
+    """Asks the worker (the only process that scores) to retrain the AI on synthetic history
+    plus this session's normal live events. Watch: docker compose logs worker."""
+    bus.publish("secsys/control/retrain", {"requested_by": user["username"]})
+    return {"queued": True}
