@@ -40,7 +40,8 @@ def attach(conn, incident_id, severity: int, layer: str, at: datetime, title: st
             title         = COALESCE(%(title)s, title),
             severity      = GREATEST(severity, %(sev)s),
             layers        = CASE WHEN %(layer)s::text = ANY(layers) THEN layers
-                                 ELSE array_append(layers, %(layer)s::text) END,
+                                 ELSE ARRAY(SELECT l FROM unnest(array_append(layers, %(layer)s::text)) AS l
+                                            ORDER BY array_position(ARRAY['physical','digital','ai'], l)) END,
             last_event_at = GREATEST(last_event_at, %(at)s),
             updated_at    = now()
         WHERE id = %(id)s

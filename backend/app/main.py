@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.app import db
-from backend.app.api.v1 import actions, ai, auth, devices, entities, events, honeypot, incidents, zones
+from backend.app.api.v1 import actions, ai, auth, demo, devices, entities, events, honeypot, incidents, zones
 from backend.app.services.realtime import hub
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -57,5 +57,5 @@ def health():
 
 
 for router in (auth.router, events.router, entities.router, zones.router, incidents.router,
-               actions.router, devices.router, ai.router, honeypot.router):
+               actions.router, devices.router, ai.router, honeypot.router, demo.router):
     app.include_router(router, prefix="/api/v1")

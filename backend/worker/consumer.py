@@ -30,6 +30,7 @@ OUT_EVENTS = "secsys/internal/events"
 OUT_INCIDENTS = "secsys/internal/incidents"
 OUT_ACTIONS = "secsys/internal/actions"
 CONTROL_RETRAIN = "secsys/control/retrain"   # published by POST /api/v1/risk/retrain
+CONTROL_RESET = "secsys/control/reset"       # published by POST /api/v1/demo/reset
 
 
 def _to_json(obj) -> str:
@@ -64,11 +65,17 @@ def main() -> None:
         if reason_code.is_failure:
             log.error("MQTT connect failed: %s", reason_code)
             return
-        for topic in INPUT_TOPICS + [CONTROL_RETRAIN]:
+        for topic in INPUT_TOPICS + [CONTROL_RETRAIN, CONTROL_RESET]:
             client.subscribe(topic, qos=1)
         log.info("Connected to MQTT %s:%s, listening on %s", settings.mqtt_host, settings.mqtt_port, INPUT_TOPICS)
 
     def on_message(client, userdata, msg):
+        if msg.topic == CONTROL_RESET:
+            # Forget the AI's short-term memories (last locations, big downloads, honeypot activity)
+            from ai.rules import reset_download_memory, reset_honeypot_memory, reset_travel_memory
+            reset_travel_memory(); reset_download_memory(); reset_honeypot_memory()
+            log.info("Demo reset: AI short-term memories cleared")
+            return
         if msg.topic == CONTROL_RETRAIN:
             try:
                 n = scoring.retrain(state["conn"])

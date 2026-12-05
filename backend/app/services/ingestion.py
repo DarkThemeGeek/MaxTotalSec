@@ -13,6 +13,9 @@ from backend.app.services.normalizer import normalize, parse_timestamp
 
 log = logging.getLogger(__name__)
 
+# The order we present layers in (mentor feedback): physical -> digital -> AI.
+LAYER_ORDER = ["physical", "digital", "ai"]
+
 
 def _enrich_location(conn, event: dict) -> None:
     """Badge events often only say which zone/reader. Add the zone's city and coordinates,
@@ -69,7 +72,7 @@ def _correlate(conn, event: dict, risk: float | None, analysis: dict) -> dict | 
             # New incident: pull in this entity's earlier amber/red events from the window,
             # so the timeline shows e.g. the Cluj badge-in before the Sao Paulo login.
             earlier = events.recent_risky_ids(conn, etype, eid, window_start, at, settings.amber_threshold)
-            layers = sorted({row["source_layer"] for row in earlier} | {layer})
+            layers = sorted({row["source_layer"] for row in earlier} | {layer}, key=LAYER_ORDER.index)
             incident = incidents.create(conn, _incident_title(event, analysis), round(risk),
                                         etype, eid, layers, at)
             for row in earlier:

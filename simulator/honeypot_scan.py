@@ -28,6 +28,17 @@ def _hit(ts: str, service: str, event_type: str, details: dict) -> tuple[str, di
 
 def build(date: str, hour: str = "14") -> list[tuple[str, dict]]:
     t = lambda minute: f"{date}T{hour}:{minute}:00Z"
+    return _build(t)
+
+
+def build_from(start: datetime) -> list[tuple[str, dict]]:
+    """Same attack, starting at `start` (used by the console's "Run scenario" button)."""
+    from datetime import timedelta
+    t = lambda minute: (start + timedelta(minutes=int(minute))).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _build(t)
+
+
+def _build(t) -> list[tuple[str, dict]]:
     return [
         _hit(t("00"), "ssh", "honeypot_connect", {"port": 22}),
         _hit(t("01"), "ssh", "honeypot_auth_attempt", {"port": 22, "username": "root", "success": False}),
