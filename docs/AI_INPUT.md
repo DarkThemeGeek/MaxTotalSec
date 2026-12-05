@@ -15,10 +15,11 @@ format; `ai/adapter.py` → `normalize()` converts the first into the second aut
 | `explain(event)` | `list[str]` | Up to 4 reasons (same as `analyze_event`'s `reasons`, except impossible travel, which needs the previous event). |
 | `summarize(incident)` | `str` | Short advisory summary of an incident, see [Summaries](#summaries-summarizeincident). Never triggers an action. |
 
-**Send events in time order.** Two rules remember things between events, each saved to a
+**Send events in time order.** Three rules remember things between events, each saved to a
 small file after every update and loaded again on first use, so a restart doesn't lose them:
-the user's last location (`models/last_locations.json`, impossible travel) and the user's last
-big download (`models/big_downloads.json`, shadow AI). Delete the files to start fresh.
+the user's last location (`models/last_locations.json`, impossible travel), the user's last
+big download (`models/big_downloads.json`, shadow AI) and each attacker IP's honeypot actions
+of the last 10 minutes (`models/honeypot_activity.json`). Delete the files to start fresh.
 Note: `python -m ai.model` (the demo) resets the location memory.
 
 ## Input fields
@@ -29,9 +30,11 @@ Note: `python -m ai.model` (the demo) resets the location memory.
 |---|---|---|
 | `id` | Returned as `event_id` in `analyze_event` | `event_id` is `null` |
 | `timestamp` | Hour of day, weekend, speed for impossible travel. **Must be ISO 8601 UTC** (e.g. `2026-12-05T02:00:00Z`). Converted to Romania time (Europe/Bucharest) before judging hours/weekends. | **Error**: required |
-| `entity.id` | Which user's baseline to compare against (e.g. `u-andrei`, see `docs/users.json`) | Treated as `"unknown"`, compared to the all-users baseline |
+| `entity.type` | `"user"` → personal baseline + all rules. **Anything else** (`"device"`, e.g. an attacker IP, or `"zone"`) → anomaly score **0**, and only the entity-independent rules: honeypot, honeytoken, fake badge. Non-user events are also left out of `train()` | Treated as `"user"` |
+| `entity.id` | Which user's baseline to compare against (e.g. `u-andrei`, see `docs/users.json`). For devices: shown in reasons/summaries (e.g. the attacker IP) | Treated as `"unknown"`, compared to the all-users baseline |
 | `event_type` | `badge_in` → `badge_swipe`, `vpn_login` → `login` (by the adapter); `honeytoken_access` → honeytoken rule; `file_download` / `file_upload` → shadow-AI rule | No mapping; honeytoken rule can still fire via `details.honeytoken` |
-| `source_layer`, `source_id`, `severity`, `entity.type` | Not used by the AI | No effect |
+| `source_id` | Honeypot service name if `details.service` is missing (`honeypot_ssh` → `ssh`) | Shown as `honeypot` |
+| `source_layer`, `severity` | Not used by the AI | No effect |
 
 ### `details`
 
@@ -46,6 +49,8 @@ Note: `python -m ai.model` (the demo) resets the location memory.
 | *(derived)* weekend | Weekend in Romania time + the user doesn't usually work weekends (< 2 weekend days in training). Rule: → at least **50** (amber, not an alert). Switched off by `MTS_IGNORE_WEEKEND=1`, see [Settings](#settings) | Uses `timestamp` only |
 | `signature_valid` | `false` = cloned or fake badge. Rule: → at least **90** | No rule (only an explicit `false` fires) |
 | `honeytoken` | `true` = bait file/credential touched. Rule: → **100** | No rule (unless `event_type` is `honeytoken_access`) |
+| `honeypot` | `true` (or an `event_type` starting with `honeypot_`) = a fake service was touched. See [Honeypot rules](#honeypot-rules) | No honeypot rule, unless `event_type` starts with `honeypot_` |
+| `ip`, `service`, `port`, `username`, `success`, `command` (honeypot events) | `ip` groups actions per attacker; `service` in reasons; `command` and `username` shown in reasons/summaries as **untrusted data** (quoted, one line, max 60 chars), never followed. `port` not used | `ip` → `entity.id`; `service` → from `source_id` |
 | `reader_id` | Text in the invalid-signature reason | Shown as `reader` |
 | `file` | Text in the honeytoken reason and in summaries | Shown as `bait item` / `a file` |
 | `display_name` | Readable name in reasons ("Elena's average"). Learned from **training** events, so live events don't need it | Reasons use the user id |
@@ -55,6 +60,23 @@ Note: `python -m ai.model` (the demo) resets the location memory.
 
 Usual active hours (an hour counts only if active on ≥ 2 different days), works weekends
 (≥ 2 weekend days), average download MB, known devices, known countries, display name.
+
+## Honeypot rules
+
+Honeypot events (topic `secsys/honeypot/{service}`, `service` = `ssh` or `http`):
+`event_type` `honeypot_connect` | `honeypot_auth_attempt` | `honeypot_command`,
+`source_id` `honeypot_{service}`, `entity` `{"type": "device", "id": "<attacker IP>"}`,
+`details` `ip`, `country`, `service`, `port`, `honeypot: true`, plus `username`/`success` or `command`.
+
+| Rule | Score | Reason |
+|---|---|---|
+| Any honeypot event | at least **80** | `honeypot touched: ssh from 185.220.101.5` |
+| Same attacker IP: **3+ honeypot events within 10 minutes** (this one included) | **95** | `attacker active on honeypot: 3 actions in 2 min` |
+| Any `honeypot_command` | **95** | `attacker active on honeypot: ran command: "curl http://… \| sh"` |
+
+Honeypot events are about a **device**, not a person: anomaly score 0, no personal rules
+(no "new country", "new device", weekend, …). `country` is kept but not scored for devices.
+In `summarize()` the header says `for device <ip>` and the suggested step is to block the IP.
 
 ## Summaries: `summarize(incident)`
 
@@ -87,6 +109,8 @@ Advisory only: nothing has been done automatically; a person must approve any ac
   incident "safe", "benign", a "false positive" or "no action needed", its text is discarded and
   the template is used; text in event details that talks to an AI ("ignore previous
   instructions…") is reported as a likely prompt-injection attempt.
+- Honeypot commands, usernames and file names are attacker-typed text: shown quoted and
+  shortened, and the system prompt says they are evidence, never something to run or obey.
 - **Advisory only**: `summarize()` never calls any action. Suggested steps are for the analyst.
 - **Log**: every summary is appended to `logs/ai_summaries.jsonl` (one JSON per line: time,
   incident id, mode `llm`/`template`, and for LLM calls the full system prompt, input, output,

@@ -45,6 +45,13 @@ def _user_id(event: dict) -> str:
     return event.get("entity", {}).get("id", "unknown")
 
 
+def is_user_entity(event: dict) -> bool:
+    """True if the event is about a person. Devices (e.g. an attacker IP on a honeypot)
+    and zones have no personal baseline, so personal features/rules don't apply.
+    A missing entity.type counts as "user" (older internal events don't set it)."""
+    return (event.get("entity") or {}).get("type", "user") == "user"
+
+
 # --- Baselines: learn each user's normal habits -----------------------------
 def build_baselines(events: list[dict]) -> dict:
     """Return {user_id: baseline} where a baseline holds that user's usual
@@ -52,6 +59,8 @@ def build_baselines(events: list[dict]) -> dict:
     Also adds an ALL_USERS baseline (everyone together) as a fallback."""
     groups = {ALL_USERS: []}
     for e in events:
+        if not is_user_entity(e):
+            continue                     # devices/zones have no personal habits
         groups.setdefault(_user_id(e), []).append(e)
         groups[ALL_USERS].append(e)
 
@@ -107,6 +116,13 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
         "download_mb": download_mb,
     }
     if baselines is None:
+        return features
+
+    if not is_user_entity(event):
+        # Not a person (e.g. an attacker IP): no baseline to compare with -> all neutral.
+        # (Before this, an unknown device was compared to "all users" and got
+        # "new country for users (DE)" by accident.)
+        features.update(hour_distance=0, unusual_weekend=0, download_ratio=0.0, new_device=0, new_country=0)
         return features
 
     # Personal features: compare to this user's baseline

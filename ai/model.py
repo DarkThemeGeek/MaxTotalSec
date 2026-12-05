@@ -15,7 +15,7 @@ import numpy as np
 from sklearn.ensemble import IsolationForest
 
 from ai.adapter import normalize
-from ai.features import build_baselines, extract_features
+from ai.features import build_baselines, extract_features, is_user_entity
 from ai.rules import rule_score
 
 MODEL_PATH = Path("models/isolation_forest.joblib")
@@ -47,6 +47,8 @@ def train(entities: list[dict], events: list[dict]) -> None:
     `entities` is not used yet; it's kept so the backend contract stays the same."""
     global _bundle
     events = [normalize(e) for e in events]   # backend format -> internal format
+    # The model learns PERSON behaviour, so devices/zones (e.g. honeypot attackers) are left out.
+    events = [e for e in events if is_user_entity(e)]
 
     # 1. Each user's normal habits (usual hours, average MB, devices, countries).
     baselines = build_baselines(events)
@@ -103,6 +105,8 @@ def score_many(events: list[dict]) -> list[dict]:
 
     results = []
     for e, f, a in zip(events, feats, anomaly):
+        if not is_user_entity(e):
+            a = 0.0   # no personal baseline for devices/zones -> only rules decide
         r, fired = rule_score(e, f)
         results.append({"anomaly": round(float(a), 1), "rule": r,
                         "final": round(max(float(a), r), 1),   # final_risk = max(rule, anomaly)

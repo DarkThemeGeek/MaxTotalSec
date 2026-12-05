@@ -8,11 +8,16 @@ high risk, so rules set a minimum score. The final score is:
 
 Score bands: 70+ = alert (red), 50-69 = amber (worth a look, not an alert).
 
-Two rules REMEMBER things between events (events must be scored in time order):
-- impossible travel: each user's last known location  -> LOCATIONS_PATH
-- shadow AI: each user's last big download              -> DOWNLOADS_PATH
-Both memories are saved to small JSON files after every update and loaded again
+Some rules REMEMBER things between events (events must be scored in time order):
+- impossible travel: each user's last known location      -> LOCATIONS_PATH
+- shadow AI: each user's last big download                  -> DOWNLOADS_PATH
+- honeypot: each attacker IP's recent honeypot actions      -> HONEYPOT_PATH
+The memories are saved to small JSON files after every update and loaded again
 on first use, so a restart doesn't lose them.
+
+Entities that are NOT users (devices such as an attacker IP, zones) only get the
+entity-independent rules: honeypot, honeytoken and fake badge. Personal rules
+(download ratio, new country/device, weekend, travel, shadow AI) need a person.
 """
 
 import json
@@ -21,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from ai.features import _parse_time, _user_id
+from ai.features import _parse_time, _user_id, is_user_entity
 
 DOWNLOAD_RATIO_LIMIT = 5      # 5x the user's own average
 MAX_TRAVEL_KMH = 900          # faster than a passenger plane = impossible
@@ -37,9 +42,16 @@ AI_DOMAINS = [
     "copilot.microsoft.com", "perplexity.ai", "chat.deepseek.com", "chat.mistral.ai", "poe.com",
 ]
 
+# Honeypot: fake services (ssh, http) that no real user should ever touch.
+HONEYPOT_SCORE = 80
+HONEYPOT_ACTIVE_SCORE = 95
+HONEYPOT_ACTIVE_COUNT = 3     # 3+ actions by the same attacker IP ...
+HONEYPOT_WINDOW_S = 600       # ... within 10 minutes = an active attacker
+
 # Where the memories are saved. Tests point these at a temporary folder (use_memory_dir).
 LOCATIONS_PATH = Path("models/last_locations.json")
 DOWNLOADS_PATH = Path("models/big_downloads.json")
+HONEYPOT_PATH = Path("models/honeypot_activity.json")
 
 # Loaded copies, keyed by file path. Empty = nothing loaded yet (loaded lazily,
 # so importing this file does nothing).
@@ -83,17 +95,24 @@ def reset_download_memory() -> None:
     _save(DOWNLOADS_PATH)
 
 
+def reset_honeypot_memory() -> None:
+    """Forget all remembered honeypot actions, also on disk (used by tests and demos)."""
+    _stores[HONEYPOT_PATH] = {}
+    _save(HONEYPOT_PATH)
+
+
 def reload_travel_memory() -> None:
     """Drop the in-memory copies so the next check reads the files again
-    (simulates a restart; used by tests). Covers both memories."""
+    (simulates a restart; used by tests). Covers all memories."""
     _stores.clear()
 
 
 def use_memory_dir(folder) -> None:
-    """Keep both memory files in `folder` instead of models/ (tests use a temp folder)."""
-    global LOCATIONS_PATH, DOWNLOADS_PATH
+    """Keep all memory files in `folder` instead of models/ (tests use a temp folder)."""
+    global LOCATIONS_PATH, DOWNLOADS_PATH, HONEYPOT_PATH
     LOCATIONS_PATH = Path(folder) / "last_locations.json"
     DOWNLOADS_PATH = Path(folder) / "big_downloads.json"
+    HONEYPOT_PATH = Path(folder) / "honeypot_activity.json"
     _stores.clear()
 
 
@@ -176,6 +195,66 @@ def check_shadow_ai(event: dict) -> str | None:
             f"download ({previous['ratio']:.0f}x user's average)")
 
 
+def is_honeypot(event: dict) -> bool:
+    """A honeypot is a fake service (ssh, http) that no real user should ever touch."""
+    return (str(event.get("event_type", "")).startswith("honeypot_")
+            or event.get("details", {}).get("honeypot") is True)
+
+
+def _untrusted(text, limit: int = 60) -> str:
+    """Attacker-controlled text (e.g. a honeypot command) -> one short quoted line.
+    It is only ever DISPLAYED as data, never interpreted or executed."""
+    line = " ".join(str(text).split())
+    line = line if len(line) <= limit else line[:limit - 1] + "…"
+    return '"' + line.replace('"', "'") + '"'
+
+
+def _honeypot_ip(event: dict) -> str:
+    return str(event.get("details", {}).get("ip") or _user_id(event))
+
+
+def _honeypot_service(event: dict) -> str:
+    d = event.get("details", {})
+    return str(d.get("service") or str(event.get("source_id", "")).removeprefix("honeypot_") or "honeypot")
+
+
+def _honeypot_actions(event: dict, record: bool) -> list[datetime]:
+    """Times of this attacker IP's honeypot actions in the 10 minutes up to this event,
+    including this one. record=True also saves this event (scoring); record=False only
+    reads (explain), adding this event if it isn't stored yet."""
+    memory = _store(HONEYPOT_PATH)
+    ip, ts = _honeypot_ip(event), _parse_time(event)
+    me = {"time": ts.isoformat(), "id": event.get("id")}
+    stored = memory.get(ip, [])
+    if record:
+        # keep only the last 10 minutes, so the file stays small
+        stored = [a for a in stored
+                  if (ts - datetime.fromisoformat(a["time"])).total_seconds() <= HONEYPOT_WINDOW_S] + [me]
+        memory[ip] = stored
+        _save(HONEYPOT_PATH)
+    elif me not in stored:
+        stored = stored + [me]
+    times = [datetime.fromisoformat(a["time"]) for a in stored]
+    return sorted(t for t in times if 0 <= (ts - t).total_seconds() <= HONEYPOT_WINDOW_S)
+
+
+def honeypot_hits(event: dict, record: bool) -> list[tuple[int, str, str]]:
+    """Honeypot rules for one event: touched -> 80; active attacker -> 95."""
+    if not is_honeypot(event):
+        return []
+    d = event.get("details", {})
+    hits = [(HONEYPOT_SCORE, "honeypot", f"honeypot touched: {_honeypot_service(event)} from {_honeypot_ip(event)}")]
+    times = _honeypot_actions(event, record)
+    if event.get("event_type") == "honeypot_command":
+        hits.append((HONEYPOT_ACTIVE_SCORE, "honeypot_active",
+                     f"attacker active on honeypot: ran command: {_untrusted(d.get('command', '?'))}"))
+    elif len(times) >= HONEYPOT_ACTIVE_COUNT:
+        minutes = max(1, round((times[-1] - times[0]).total_seconds() / 60))
+        hits.append((HONEYPOT_ACTIVE_SCORE, "honeypot_active",
+                     f"attacker active on honeypot: {len(times)} actions in {minutes} min"))
+    return hits
+
+
 # --- All rules together -----------------------------------------------------
 def fired_rules(event: dict, features: dict, check_travel: bool = True) -> list[tuple[int, str, str]]:
     """Every rule that fires, as (score, key, short description), highest score first.
@@ -184,10 +263,16 @@ def fired_rules(event: dict, features: dict, check_travel: bool = True) -> list[
     remembering big downloads), so explain() can re-check an event safely."""
     details = event.get("details", {})
     hits = []
+    # Entity-independent rules (any entity: user, device, zone).
     if is_honeytoken(event):
         hits.append((100, "honeytoken", "honeytoken accessed"))
     if details.get("signature_valid") is False:
         hits.append((90, "signature", "invalid badge signature (cloned or fake badge)"))
+    hits += honeypot_hits(event, record=check_travel)
+    if not is_user_entity(event):
+        return sorted(hits, key=lambda h: -h[0])   # no personal rules for devices/zones
+
+    # Personal rules (only for users).
     if check_travel:
         travel = check_impossible_travel(event)
         if travel:
