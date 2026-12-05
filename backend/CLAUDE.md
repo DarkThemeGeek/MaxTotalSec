@@ -103,3 +103,23 @@ Scenario scripts send their own `timestamp` (e.g. 02:00 UTC) so we never wait fo
 - Windows: Docker Desktop must show "Engine running". PowerShell scripts need `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 - Phone must reach the laptop: same Wi-Fi may block device-to-device traffic -> use a phone hotspot.
 - Keep a screen recording of the full demo as fallback.
+
+
+## Collaboration and Git rules
+- The backend teammate (D) owns: `backend/`, `db/`, `simulator/`, `docker-compose.yml`, `.dockerignore`,
+  `backend/CLAUDE.md`, `docs/API_CONTRACT.md`. Only change these.
+- Never edit `ai/`, `tests/` (AI tests), `data/`, `docs/users.json`, `docs/AI_INPUT.md` or the root
+  `CLAUDE.md`: they belong to the AI teammate (B). Only import the `ai` package.
+  If something is needed from the AI, stop and write the exact request for B instead.
+- `.gitignore` is shared: only append lines at the end, never remove or reorder.
+- Use only the AI's public API documented in `docs/AI_INPUT.md`
+  (`train`, `score_event`, `analyze_event`, `explain`, `summarize`).
+- Merges are one way: `origin/ai` into `backend`. Never merge `backend` into `ai`.
+  `backend` into `main` happens once at the end, through a Pull Request.
+- Do not run git commit, push, merge or destructive git commands (`push --force`, `rebase`,
+  `reset --hard`). The teammate does that.
+- After each change, run the end-to-end test and report the results:
+  `docker compose up -d --build`, then
+  `docker compose run --rm worker python -m simulator.impossible_travel --date 2026-12-05`,
+  then `docker compose logs worker --tail 6`.
+  Expected: badge_in amber (~58), vpn_login 85, one "Impossible travel" incident.
