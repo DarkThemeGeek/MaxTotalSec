@@ -1,0 +1,8 @@
+# Backend-only dependencies (the AI's own ones are in the root requirements.txt)
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+psycopg[binary]>=3.2
+paho-mqtt>=2.1
+PyJWT>=2.9
+httpx>=0.27

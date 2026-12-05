@@ -22,7 +22,8 @@ CREATE TABLE zones (
     lon          DOUBLE PRECISION,
     locked       BOOLEAN NOT NULL DEFAULT false,
     occupied     BOOLEAN NOT NULL DEFAULT false,
-    alert_state  TEXT NOT NULL DEFAULT 'normal' CHECK (alert_state IN ('normal', 'warning', 'alert'))
+    alert_state  TEXT NOT NULL DEFAULT 'normal' CHECK (alert_state IN ('normal', 'warning', 'alert')),
+    reader_id    TEXT UNIQUE                   -- BLE reader installed at this zone's door
 );
 
 CREATE TABLE badges (
@@ -61,7 +62,8 @@ CREATE TABLE incidents (
     entity_id        TEXT NOT NULL,
     layers           TEXT[] NOT NULL DEFAULT '{}',  -- which layers are involved
     summary          TEXT,                          -- ai.summarize(), advisory
-    resolution_note  TEXT
+    resolution_note  TEXT,
+    last_event_at    TIMESTAMPTZ NOT NULL DEFAULT now() -- event time, used for the 15-min correlation window
 );
 CREATE INDEX idx_incidents_status ON incidents (status, severity DESC);
 
@@ -101,28 +103,61 @@ CREATE TABLE push_tokens (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- ---------- Demo seed data (synthetic only) ----------
-INSERT INTO zones (id, name, city, lat, lon) VALUES
-    ('lobby',          'Main Entrance',  'Cluj-Napoca', 46.7712, 23.6236),
-    ('office',         'Open Office',    'Cluj-Napoca', 46.7712, 23.6236),
-    ('server_room',    'Server Room',    'Cluj-Napoca', 46.7712, 23.6236),
-    ('executive_wing', 'Executive Wing', 'Cluj-Napoca', 46.7712, 23.6236);
+-- ---------- Demo seed data (synthetic only, matches docs/users.json and ai/synthetic.py) ----------
+INSERT INTO zones (id, name, city, lat, lon, reader_id) VALUES
+    ('office_a',    'Office A',    'Cluj-Napoca', 46.7712, 23.6236, 'reader_01'),
+    ('server_room', 'Server Room', 'Cluj-Napoca', 46.7712, 23.6236, 'reader_02'),
+    ('office_b',    'Office B',    'Cluj-Napoca', 46.7712, 23.6236, 'reader_03'),
+    ('lab',         'Lab',         'Cluj-Napoca', 46.7712, 23.6236, 'reader_04');
 
 INSERT INTO entities (type, id, display_name, role, home_city, home_country) VALUES
-    ('user', 'u-andrei', 'Andrei Pop',     'sysadmin',  'Cluj-Napoca', 'RO'),
-    ('user', 'u-maria',  'Maria Ionescu',  'engineer',  'Cluj-Napoca', 'RO'),
-    ('user', 'u-radu',   'Radu Stan',      'executive', 'Cluj-Napoca', 'RO'),
-    ('user', 'u-ioana',  'Ioana Matei',    'finance',   'Cluj-Napoca', 'RO'),
-    ('user', 'u-vlad',   'Vlad Georgescu', 'engineer',  'Cluj-Napoca', 'RO');
+    ('user', 'u-alice', 'Alice', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-andrei', 'Andrei', 'sysadmin', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-bogdan', 'Bogdan', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-carmen', 'Carmen', 'executive', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-dan', 'Dan', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-elena', 'Elena', 'finance', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-florin', 'Florin', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-gabriela', 'Gabriela', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-horia', 'Horia', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-ioana', 'Ioana', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-kira', 'Kira', 'engineer', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-liviu', 'Liviu', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-mara', 'Mara', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-nicu', 'Nicu', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-oana', 'Oana', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-paul', 'Paul', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-raluca', 'Raluca', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-sorin', 'Sorin', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-tudor', 'Tudor', 'employee', 'Cluj-Napoca', 'RO'),
+    ('user', 'u-vlad', 'Vlad', 'engineer', 'Cluj-Napoca', 'RO');
 
 INSERT INTO entities (type, id, display_name)
 SELECT 'zone', id, name FROM zones;
 
 INSERT INTO badges (badge_id, user_id) VALUES
-    ('b-andrei', 'u-andrei'), ('b-maria', 'u-maria'), ('b-radu', 'u-radu'),
-    ('b-ioana', 'u-ioana'),   ('b-vlad', 'u-vlad');
+    ('b-alice', 'u-alice'),
+    ('b-andrei', 'u-andrei'),
+    ('b-bogdan', 'u-bogdan'),
+    ('b-carmen', 'u-carmen'),
+    ('b-dan', 'u-dan'),
+    ('b-elena', 'u-elena'),
+    ('b-florin', 'u-florin'),
+    ('b-gabriela', 'u-gabriela'),
+    ('b-horia', 'u-horia'),
+    ('b-ioana', 'u-ioana'),
+    ('b-kira', 'u-kira'),
+    ('b-liviu', 'u-liviu'),
+    ('b-mara', 'u-mara'),
+    ('b-nicu', 'u-nicu'),
+    ('b-oana', 'u-oana'),
+    ('b-paul', 'u-paul'),
+    ('b-raluca', 'u-raluca'),
+    ('b-sorin', 'u-sorin'),
+    ('b-tudor', 'u-tudor'),
+    ('b-vlad', 'u-vlad');
 
 INSERT INTO honeytokens (id, name, kind) VALUES
-    ('ht-aws-key',    'AWS_SECRET_ACCESS_KEY in decoy .env', 'api_key'),
-    ('ht-clients-csv','clients_2026_full.csv on decoy share', 'file'),
-    ('ht-admin-cred', 'svc_backup / decoy admin credential',  'credential');
+    ('ht-aws-key',     'AWS_SECRET_ACCESS_KEY in decoy .env',  'api_key'),
+    ('ht-clients-csv', 'clients_2026_full.csv on decoy share', 'file'),
+    ('ht-admin-cred',  'svc_backup / decoy admin credential',  'credential');

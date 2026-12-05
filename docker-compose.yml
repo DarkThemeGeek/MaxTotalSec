@@ -22,5 +22,21 @@ services:
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
 
+  # MQTT -> normalize -> store -> AI score -> incidents. Exactly ONE instance
+  # (the AI's impossible-travel memory needs events in order, from one process).
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: mts-worker
+    command: python -m backend.worker.consumer
+    env_file: .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_started
+    restart: unless-stopped
+
 volumes:
   pgdata:

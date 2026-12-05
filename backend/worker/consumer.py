@@ -1,0 +1,90 @@
+"""Ingestion worker: listens on MQTT, runs every message through the pipeline.
+
+Run:  python -m backend.worker.consumer   (docker-compose service "worker")
+
+Outputs (for the API's WebSocket feed and anyone else listening):
+    secsys/internal/events     every stored event, with its AI risk + reasons
+    secsys/internal/incidents  every new or updated incident
+"""
+
+import json
+import logging
+import time
+
+import paho.mqtt.client as mqtt
+import psycopg
+
+from backend.app import db
+from backend.app.config import settings
+from backend.app.services import ingestion, scoring
+from backend.app.services.normalizer import InvalidEvent
+
+log = logging.getLogger("worker")
+
+# Contract topics. NOT secsys/# : that would also catch our own outputs and actions.
+INPUT_TOPICS = ["secsys/physical/#", "secsys/digital/#", "secsys/honeypot/#", "secsys/honeytoken/#"]
+OUT_EVENTS = "secsys/internal/events"
+OUT_INCIDENTS = "secsys/internal/incidents"
+
+
+def _to_json(obj) -> str:
+    return json.dumps(obj, default=str, ensure_ascii=False)   # default=str handles UUID/datetime
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    scoring.init()
+    state = {"conn": db.connect()}
+
+    def on_connect(client, userdata, flags, reason_code, properties):
+        if reason_code.is_failure:
+            log.error("MQTT connect failed: %s", reason_code)
+            return
+        for topic in INPUT_TOPICS:
+            client.subscribe(topic, qos=1)
+        log.info("Connected to MQTT %s:%s, listening on %s", settings.mqtt_host, settings.mqtt_port, INPUT_TOPICS)
+
+    def on_message(client, userdata, msg):
+        try:
+            payload = json.loads(msg.payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            log.warning("Dropped non-JSON message on %s", msg.topic)
+            return
+        try:
+            event, incident = ingestion.ingest(state["conn"], msg.topic, payload)
+        except InvalidEvent as exc:
+            log.warning("Dropped invalid event on %s: %s", msg.topic, exc)
+            return
+        except psycopg.OperationalError:
+            log.exception("Database connection lost, reconnecting (this message is lost)")
+            state["conn"] = db.connect()
+            return
+        except Exception:
+            log.exception("Failed to process message on %s", msg.topic)
+            return
+
+        if event is None:
+            return
+        log.info("%s %s %s risk=%s", event["entity"]["id"], event["event_type"],
+                 event["timestamp"], event["risk_score"])
+        client.publish(OUT_EVENTS, _to_json(event), qos=1)
+        if incident:
+            log.warning("INCIDENT %s severity=%s: %s", incident["id"], incident["severity"], incident["title"])
+            client.publish(OUT_INCIDENTS, _to_json(incident), qos=1)
+
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="mts-worker")
+    client.on_connect = on_connect
+    client.on_message = on_message
+
+    while True:  # Mosquitto may still be starting
+        try:
+            client.connect(settings.mqtt_host, settings.mqtt_port, keepalive=30)
+            break
+        except OSError as exc:
+            log.warning("MQTT not reachable yet (%s), retrying...", exc)
+            time.sleep(2)
+    client.loop_forever()   # also reconnects automatically if the broker restarts
+
+
+if __name__ == "__main__":
+    main()

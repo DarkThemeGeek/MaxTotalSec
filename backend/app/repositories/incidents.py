@@ -1,0 +1,55 @@
+"""SQL for incidents and incident_events."""
+
+from datetime import datetime
+
+
+def find_open_for_entity(conn, entity_type: str, entity_id: str, since: datetime) -> dict | None:
+    """The newest not-resolved incident of this entity with activity since `since`."""
+    return conn.execute(
+        """
+        SELECT * FROM incidents
+        WHERE entity_type = %s AND entity_id = %s
+          AND status <> 'resolved' AND last_event_at >= %s
+        ORDER BY last_event_at DESC
+        LIMIT 1
+        """,
+        (entity_type, entity_id, since),
+    ).fetchone()
+
+
+def create(conn, title: str, severity: int, entity_type: str, entity_id: str,
+           layers: list[str], at: datetime) -> dict:
+    return conn.execute(
+        """
+        INSERT INTO incidents (title, severity, entity_type, entity_id, layers, last_event_at)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING *
+        """,
+        (title, severity, entity_type, entity_id, layers, at),
+    ).fetchone()
+
+
+def attach(conn, incident_id, severity: int, layer: str, at: datetime, title: str | None = None) -> dict:
+    """Raise severity if needed, add the layer if new, move the time window forward.
+    A new title is given when a stronger rule fires (e.g. impossible travel)."""
+    return conn.execute(
+        """
+        UPDATE incidents SET
+            title         = COALESCE(%(title)s, title),
+            severity      = GREATEST(severity, %(sev)s),
+            layers        = CASE WHEN %(layer)s::text = ANY(layers) THEN layers
+                                 ELSE array_append(layers, %(layer)s::text) END,
+            last_event_at = GREATEST(last_event_at, %(at)s),
+            updated_at    = now()
+        WHERE id = %(id)s
+        RETURNING *
+        """,
+        {"sev": severity, "layer": layer, "at": at, "id": incident_id, "title": title},
+    ).fetchone()
+
+
+def link_event(conn, incident_id, event_id) -> None:
+    conn.execute(
+        "INSERT INTO incident_events (incident_id, event_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+        (incident_id, event_id),
+    )
