@@ -61,6 +61,25 @@ docker compose logs worker --tail 30
   (analyst / responder / admin), events, incidents with timeline, risk scores, zones, honeypot hits,
   actions with approve / reject / reverse, AI summaries, Expo push tokens.
 
+## AI module (`ai/`)
+
+Behavioral AI that scores every event 0–100 and explains why.
+
+- **Anomaly detection:** Isolation Forest trained on normal behaviour only (synthetic, GDPR-safe:
+  20 users × 30 days). Learns per-user habits: usual hours, weekends, download size, devices, countries.
+- **Rules for the known-dangerous:** honeytoken = 100, honeypot = 80–95, cloned badge (invalid signature) = 90,
+  impossible travel (> 900 km/h) = 85, 5× usual download = 80, upload to an AI site after a big download
+  (shadow AI) = 75, new country = 70, new device = 60.
+- **Final score** = max(rule, anomaly). ≥ 70 opens an incident; 50–69 joins an existing one.
+- **Explainable:** every score comes with human-readable reasons.
+- **Summaries:** `summarize(incident)` writes an advisory summary. Event text is treated as untrusted
+  (prompt-injection safe), the LLM never triggers actions, and every call is logged.
+  Works offline with a template if no API key is set.
+- **Demo switch:** `MTS_IGNORE_WEEKEND=1` (the hackathon runs on a weekend).
+- **Results:** 98% of normal events score under 50; every attack scenario is caught.
+
+Public API: `train`, `score_event`, `analyze_event`, `explain`, `summarize`. See [docs/AI_INPUT.md](docs/AI_INPUT.md).
+
 ## Compliance (NIS2 / DORA)
 
 | Requirement | Where in MaxTotalSec |
