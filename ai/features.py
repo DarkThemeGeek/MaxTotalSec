@@ -10,9 +10,12 @@ Two kinds of features:
 """
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
-# Working hours are 08:00-17:59. Anything outside counts as "off hours".
-# Note: timestamps are in UTC, and synthetic.py also uses UTC hours.
+# Working hours are 08:00-17:59 ROMANIA time. Anything outside counts as "off hours".
+# Timestamps arrive in UTC; _parse_time converts them to local time first, so hours
+# and weekends are judged the way employees experience them.
+LOCAL_TZ = ZoneInfo("Europe/Bucharest")
 WORK_START = 8
 WORK_END = 18
 
@@ -26,7 +29,8 @@ MIN_HABIT_DAYS = 2
 
 def _parse_time(event: dict) -> datetime:
     # "Z" means UTC; older Python versions need it written as "+00:00".
-    return datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+    utc = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+    return utc.astimezone(LOCAL_TZ)   # e.g. 02:00Z -> 04:00 Romania time
 
 
 def _user_id(event: dict) -> str:
@@ -57,7 +61,7 @@ def build_baselines(events: list[dict]) -> dict:
 
         names = [e["details"]["display_name"] for e in evs if "display_name" in e.get("details", {})]
         baselines[user] = {
-            # Readable name like "Elena" (the id is "user_05"); falls back to the id.
+            # Readable name like "Elena" (the id is "u-elena"); falls back to the id.
             "display_name": names[0] if names and user != ALL_USERS else user,
             "usual_hours": sorted(h for h, days in days_per_hour.items() if len(days) >= MIN_HABIT_DAYS),
             "works_weekends": len(weekend_days) >= MIN_HABIT_DAYS,
