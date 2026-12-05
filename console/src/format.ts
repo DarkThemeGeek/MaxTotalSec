@@ -28,6 +28,7 @@ const EVENT_LABELS: Record<string, string> = {
   honeypot_connect: "Honeypot probe",
   honeypot_auth_attempt: "Honeypot login",
   honeypot_command: "Honeypot command",
+  honeypot_blocked: "Blocked at firewall",
 };
 export const eventLabel = (t: string) => EVENT_LABELS[t] ?? t.replace(/_/g, " ");
 

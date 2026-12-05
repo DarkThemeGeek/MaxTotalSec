@@ -11,6 +11,11 @@ canned text. Each interaction is published to the event bus so the AI can score 
 Run:  docker compose up -d honeypot
 Try:  nc localhost 2222          (login admin / admin, then: ls, cat .env, whoami, exit)
       curl http://localhost:8080/admin      curl http://localhost:8080/.env
+
+Response: when a responder approves "block_ip" in the console, the backend publishes
+secsys/actions/{id}/result. We listen and refuse that IP from then on (SSH closes at once,
+the admin page answers 403); "reversed" unblocks it. Every refused try is published as
+honeypot_blocked, so the console shows the block working.
 """
 
 import asyncio
@@ -50,12 +55,51 @@ log = logging.getLogger("honeypot")
 
 
 # --- Event bus -----------------------------------------------------------------
+class Blocklist:
+    """IPs a responder approved to block (in memory: a restart clears it)."""
+
+    def __init__(self):
+        self._ips: set[str] = set()
+        self._lock = threading.Lock()
+
+    def update(self, ip: str, blocked: bool) -> None:
+        with self._lock:
+            (self._ips.add if blocked else self._ips.discard)(ip)
+        log.warning("%s %s at the honeypot firewall", "BLOCKED" if blocked else "Unblocked", ip)
+
+    def __contains__(self, ip: str) -> bool:
+        with self._lock:
+            return ip in self._ips
+
+
+blocklist = Blocklist()
+
+
 class Bus:
-    """Thread-safe MQTT publisher (the SSH and HTTP parts both use it)."""
+    """Thread-safe MQTT publisher (the SSH and HTTP parts both use it).
+    It also listens for approved block_ip actions."""
 
     def __init__(self):
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"mts-honeypot-{os.getpid()}")
         self.client.reconnect_delay_set(1, 10)
+        self.client.on_connect = self._on_connect
+        self.client.on_message = self._on_action
+
+    def _on_connect(self, client, userdata, flags, reason_code, properties):
+        if not reason_code.is_failure:
+            client.subscribe("secsys/actions/+/result", qos=1)   # again after every reconnect
+
+    def _on_action(self, client, userdata, msg):
+        try:
+            action = json.loads(msg.payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return
+        if action.get("type") != "block_ip" or not action.get("target"):
+            return
+        if action.get("status") == "executed":
+            blocklist.update(str(action["target"]), True)
+        elif action.get("status") == "reversed":
+            blocklist.update(str(action["target"]), False)
 
     def start(self):
         while True:  # the broker may start after us
@@ -117,6 +161,10 @@ def fake_shell_answer(command: str, user: str) -> str:
 
 async def handle_ssh(reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
     ip = writer.get_extra_info("peername")[0]
+    if ip in blocklist:
+        bus.publish("ssh", SSH_PORT, ip, "honeypot_blocked", action="connection refused")
+        writer.close()
+        return
     bus.publish("ssh", SSH_PORT, ip, "honeypot_connect")
 
     async def readline(timeout=IDLE_TIMEOUT_S) -> str | None:
@@ -194,7 +242,17 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _refuse_if_blocked(self) -> bool:
+        if self._ip() in blocklist:
+            bus.publish("http", HTTP_PORT, self._ip(), "honeypot_blocked",
+                        action="request refused", path=clean(self.path))
+            self._send(403, b"<h1>403 Forbidden</h1>")
+            return True
+        return False
+
     def do_GET(self):
+        if self._refuse_if_blocked():
+            return
         path = clean(self.path)
         bus.publish("http", HTTP_PORT, self._ip(), "honeypot_connect", path=path)
         if self.path.split("?")[0] in ("/.env", "/admin/.env"):
@@ -205,6 +263,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             self._send(404, b"<h1>404 Not Found</h1>")
 
     def do_POST(self):
+        if self._refuse_if_blocked():
+            return
         length = min(int(self.headers.get("Content-Length") or 0), 4096)
         form = parse_qs(self.rfile.read(length).decode("utf-8", errors="replace"))
         user = clean((form.get("username") or [""])[0])
