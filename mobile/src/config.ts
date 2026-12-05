@@ -1,69 +1,61 @@
 /**
  * Configuration for the physical-layer mobile app.
- *
- * The MQTT broker URL is resolved dynamically by getBrokerUrl() so nothing
- * is hardcoded. Resolution order:
- *   1. EXPO_PUBLIC_MQTT_BROKER env var (set when starting Expo)
- *   2. Auto-derived from Expo's hostUri (LAN mode) -> ws://<host>:9001
- *   3. Fallback ws://localhost:9001
+ * Bluetooth-only: no event bus, no broker, no network topics.
  */
 
-import Constants from 'expo-constants';
-
-/** Resolve the MQTT broker URL at runtime without hardcoding an IP. */
-export function getBrokerUrl(): string {
-  // 1. Explicit env var (set at start time, inlined by Expo at build time)
-  const envBroker = process.env.EXPO_PUBLIC_MQTT_BROKER;
-  if (envBroker) return envBroker;
-
-  // 2. Derive host from Expo dev server hostUri (works with --lan)
-  //    hostUri looks like "192.168.1.100:8083" or "abc.ngrok.app:80"
-  const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest?.hostUri;
-  if (hostUri) {
-    const host = hostUri.split(':')[0];
-    // Only use auto-detection for numeric LAN IPs; tunnel hostnames can't
-    // reach a local Mosquitto instance directly.
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
-      return `ws://${host}:9001`;
-    }
-  }
-
-  // 3. Fallback (works only if broker runs on the same device)
-  return 'ws://localhost:9001';
-}
+import type { SimulatedUser } from './types';
 
 export const CONFIG = {
-  mqtt: {
-    topicEvents: 'sec/events/physical',
-    topicCommands: 'sec/commands/physical',
-    clientId: `mobile_${Math.random().toString(16).slice(2, 8)}`,
-    keepalive: 60,
-    clean: true,
-    qos: 1,
-  },
   ble: {
-    // Nordic / Google-style GATT service for testing. Replace with your
-    // physical reader's actual service/characteristic UUIDs in production.
-    serviceUuid: '0000fee9-0000-1000-8000-00805f9b34fb',
-    characteristicUuid: '00002a37-0000-1000-8000-00805f9b34fb',
-    authChallengeLength: 16,
+    /**
+     * Custom GATT profile exposed by the demo reader (the laptop).
+     * The phone is the central: it scans for this service and connects.
+     */
+    serviceUuid: 'b7c9a10e-4d21-4f6e-9a3b-2d5c8f7e1a00',
+    challengeCharacteristicUuid: 'b7c9a10e-4d21-4f6e-9a3b-2d5c8f7e1a01',
+    responseCharacteristicUuid: 'b7c9a10e-4d21-4f6e-9a3b-2d5c8f7e1a02',
+    verifyCharacteristicUuid: 'b7c9a10e-4d21-4f6e-9a3b-2d5c8f7e1a03',
+
+    /** Advertised reader id. Cosmetic only - never proof of identity. */
+    demoReaderId: 'reader_01',
+
+    /**
+     * Trust anchor pinned at build time: the reader's Ed25519 public key.
+     * Generate a keypair with tools/reader-keygen.js and set
+     * EXPO_PUBLIC_READER_PUBLIC_KEY. Empty means real-BLE auth fails closed.
+     */
+    readerPublicKeyHex: process.env.EXPO_PUBLIC_READER_PUBLIC_KEY || '',
+
+    nonceBytes: 16,
+    connectTimeoutMs: 15000,
+    responseTimeoutMs: 8000,
+    mtu: 247,
+    /** Refuse payloads larger than this to stay within the negotiated MTU. */
+    maxPayloadBytes: 240,
+
+    /** Signal-quality policy (RSSI in dBm, always negative). */
+    rssiWeakDbm: -80,
+    rssiBlockDbm: -90,
+
+    /** Brute-force policy. */
+    maxFailedAttempts: 3,
+    lockoutMs: 30000,
   },
   simulation: {
-    // Set to false when you have real BLE hardware and have wired up
-    // expo-bluetooth / react-native-ble-plx in bluetoothService.ts.
+    // Simulation stays available as a fallback and is forced in Expo Go/web.
     enabled: true,
+    readerId: 'reader_01_sim',
     authDelayMs: 800,
     scanDelayMs: 1000,
+    rssiDbm: -48,
+    /**
+     * Fixed seed for the in-app virtual reader. DEMO ONLY: anyone with this
+     * repo can sign as the simulated reader, which is why it is only used
+     * when simulation mode is on.
+     */
+    readerSeedHex: '355055bd96d96a58ceb38b2befca9ed01eb4888e6cb8c4ad0d1977200805ca95',
   },
-} as const;
-
-export const ZONES = [
-  { id: 'zone_01', name: 'Main Entrance', floor: 1 },
-  { id: 'zone_02', name: 'Server Room', floor: 1 },
-  { id: 'zone_03', name: 'Executive Wing', floor: 2 },
-  { id: 'zone_04', name: 'R&D Lab', floor: 2 },
-  { id: 'zone_05', name: 'Data Center', floor: 1 },
-];
+};
 
 export const SIMULATED_USERS: SimulatedUser[] = [
   { id: 'user_01', name: 'Alice Chen', role: 'employee', zone: 'zone_01' },

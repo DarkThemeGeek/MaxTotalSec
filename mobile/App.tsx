@@ -2,9 +2,8 @@
  * MaxTotalSec Physical Layer - mobile app entry point.
  *
  * Navigation:
- *   Auth        -> select user, enter PIN, authenticate over Bluetooth
- *   PhysicalLayer -> main dashboard: badge swipe, door open, event feed
- *   Simulation  -> toggle simulation / real BLE mode, force events
+ *   Auth          -> select user, enter PIN, authenticate over Bluetooth
+ *   PhysicalLayer -> BLE status, authenticated user and detected threats
  */
 
 import { NavigationContainer } from '@react-navigation/native';
@@ -13,7 +12,6 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AuthScreen from './src/screens/AuthScreen';
 import PhysicalLayerScreen from './src/screens/PhysicalLayerScreen';
-import SimulationScreen from './src/screens/SimulationScreen';
 
 const Stack = createStackNavigator();
 
@@ -29,7 +27,6 @@ export default function App() {
         >
           <Stack.Screen name="Auth" component={AuthScreen} />
           <Stack.Screen name="PhysicalLayer" component={PhysicalLayerScreen} />
-          <Stack.Screen name="Simulation" component={SimulationScreen} />
         </Stack.Navigator>
       </NavigationContainer>
       <StatusBar style="auto" />

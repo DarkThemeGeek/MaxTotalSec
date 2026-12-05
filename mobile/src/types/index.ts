@@ -1,50 +1,38 @@
-/**
- * Shared types for the MaxTotalSec physical-layer mobile app.
- *
- * The event schema here intentionally matches the two-day plan's single JSON
- * event schema so the phone app plugs straight into the same event bus:
- *
- *   timestamp, source_layer, entity {type, id}, event_type, details
- */
-
-export type EventSourceLayer = 'digital' | 'ai' | 'physical';
-
-export type EntityType = 'user' | 'device' | 'zone';
+/** Shared types for the Bluetooth-only MaxTotalSec mobile app. */
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical';
 
-export interface SecurityEvent {
-  timestamp: string;
-  source_layer: EventSourceLayer;
-  entity: {
-    type: EntityType;
-    id: string;
-  };
-  event_type: string;
-  details: Record<string, any>;
-  severity?: Severity;
-}
-
-export interface PhysicalEventDetails {
-  userId: string;
-  readerId?: string;
-  zoneId?: string;
-  method: 'ble' | 'badge' | 'manual';
-  success: boolean;
-  location?: string;
-}
-
-export interface AuthState {
-  authenticated: boolean;
-  userId: string | null;
-  method: 'none' | 'ble' | 'pin';
-}
-
 export interface BleDevice {
+  /** Transport address (Android MAC/UUID). Never trusted as identity. */
   id: string;
   name: string;
   rssi: number;
+  /** Reader id proven by a signed challenge-response, once authenticated. */
+  readerId?: string;
 }
+
+/** Security signals the BLE layer can detect. */
+export type BleThreatType =
+  | 'unknown_device'
+  | 'replay_detected'
+  | 'repeated_failures'
+  | 'weak_signal';
+
+export interface BleThreat {
+  type: BleThreatType;
+  severity: Severity;
+  readerId: string;
+  details: Record<string, any>;
+}
+
+export type BleConnectionState =
+  | 'idle'
+  | 'scanning'
+  | 'connecting'
+  | 'authenticating'
+  | 'connected'
+  | 'failed'
+  | 'disconnected';
 
 export interface SimulatedUser {
   id: string;

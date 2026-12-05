@@ -1,10 +1,10 @@
 /**
- * Auth screen: pick a simulated user, enter a PIN, then authenticate over
- * Bluetooth (BLE challenge-response). On success, publish a ble_auth event
- * and navigate to the physical layer dashboard.
+ * Auth screen: pick a demo user, enter a PIN, then authenticate over
+ * Bluetooth (BLE challenge-response). Threat signals are shown locally and
+ * passed to the physical layer screen; nothing is published to a bus.
  */
 
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   StyleSheet,
   View,
@@ -18,80 +18,135 @@ import {
 } from 'react-native';
 import { SIMULATED_USERS } from '../config';
 import { bluetoothService } from '../services/bluetoothService';
-import { EventService } from '../services/eventService';
+import { fingerprint } from '../services/crypto';
 import { StatusBadge } from '../components/StatusBadge';
 import { UserPicker } from '../components/UserPicker';
+import { BleConnectionState, BleDevice, BleThreat, SimulatedUser } from '../types';
+
+const SCAN_TIMEOUT_MS = 8000;
+
+/** Scan until our reader is found (the service filters by GATT service UUID). */
+function findDemoDevice(): Promise<BleDevice | null> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (device: BleDevice | null, error?: Error) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      bluetoothService.stopScan();
+      if (error) reject(error);
+      else resolve(device);
+    };
+
+    timer = setTimeout(() => finish(null), SCAN_TIMEOUT_MS);
+    bluetoothService
+      .startScan((device) => finish(device))
+      .catch((error: Error) => finish(null, error));
+  });
+}
 
 export default function AuthScreen({ navigation }: any) {
-  const [selectedUser, setSelectedUser] = useState<SIMULATED_USERS[0] | null>(SIMULATED_USERS[0]);
+  const [selectedUser, setSelectedUser] = useState<SimulatedUser | null>(SIMULATED_USERS[0]);
   const [pin, setPin] = useState('');
   const [loading, setLoading] = useState(false);
-  const [bleEnabled, setBleEnabled] = useState(true);
-  const [bleStatus, setBleStatus] = useState<string>('idle');
+  const [simulationOn, setSimulationOn] = useState(bluetoothService.isSimulationMode());
+  const [bleState, setBleState] = useState<BleConnectionState>(bluetoothService.getState());
+  const [foundDevice, setFoundDevice] = useState<BleDevice | null>(null);
+  const [connectedReader, setConnectedReader] = useState<string | null>(null);
+  const [threats, setThreats] = useState<BleThreat[]>([]);
+  const [badgeKey, setBadgeKey] = useState<string | null>(null);
+  const [lastMessage, setLastMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsubscribe = bluetoothService.onStateChange(setBleState);
+    return unsubscribe;
+  }, []);
 
   const handleAuth = useCallback(async () => {
     if (!selectedUser) {
       Alert.alert('Select a user', 'Please choose a user before authenticating.');
       return;
     }
-    if (pin.length < 4) {
-      Alert.alert('PIN too short', 'Enter a 4+ digit PIN (demo gate).');
+    if (!/^\d{4,8}$/.test(pin)) {
+      Alert.alert('PIN too short', 'Enter a 4-8 digit PIN.');
       return;
     }
 
     setLoading(true);
-    setBleStatus('scanning');
+    setThreats([]);
+    setLastMessage(null);
 
     try {
-      // 1. Request Bluetooth permissions
-      await bluetoothService.requestPermissions();
-
-      // 2. Scan for a badge reader and connect to the strongest one
-      await new Promise<void>((resolve) => {
-        bluetoothService.startScan((device) => {
-          // Auto-connect to first discovered reader in simulation mode
-          if (bluetoothService.isSimulationMode()) {
-            resolve();
-          }
-        });
-        setTimeout(resolve, 1200);
-      });
-
-      const connected = await bluetoothService.connect('reader_01');
-      if (!connected) throw new Error('Could not connect to BLE reader');
-
-      setBleStatus('connected');
-
-      // 3. Perform BLE challenge-response auth
-      const result = await bluetoothService.authenticate(selectedUser.id, pin);
-
-      if (!result.success) {
-        // Still publish the failed-auth event so the AI sees a high-severity physical signal
-        await EventService.publishAuth(selectedUser.id, false, 'reader_01');
-        Alert.alert('Bluetooth auth failed', result.reason || 'Authentication rejected by reader.');
-        setBleStatus('idle');
+      // 1. Bluetooth permissions (no-op in simulation).
+      const permission = await bluetoothService.requestPermissions();
+      if (!permission.granted) {
+        Alert.alert(
+          'Bluetooth permission denied',
+          `Missing: ${permission.denied.join(', ')}`
+        );
         return;
       }
-      // 4. Success: publish event and enter physical layer
-      await EventService.publishAuth(selectedUser.id, true, 'reader_01');
 
-      navigation.replace('PhysicalLayer', { user: selectedUser });
-    } catch (err: any) {
-      Alert.alert('Bluetooth error', err.message || 'Unknown Bluetooth error');
-      setBleStatus('idle');
+      // 2. Scan for our reader. Its advertised name is never trusted.
+      const device = foundDevice ?? (await findDemoDevice());
+      if (!device) throw new Error('No MaxTotalSec BLE reader found');
+      setFoundDevice(device);
+
+      // 3. Connect.
+      const connected = await bluetoothService.connect(device.id);
+      if (!connected) throw new Error('Could not connect to the BLE reader');
+
+      // 4. Challenge-response authentication + threat detection.
+      const result = await bluetoothService.authenticate(selectedUser.id, pin);
+      setThreats(result.threats);
+      setBadgeKey(result.phonePublicKeyHex ?? null);
+
+      if (!result.success) {
+        setLastMessage(result.reason ?? 'Authentication rejected');
+        Alert.alert(
+          'Bluetooth auth failed',
+          result.reason || 'Authentication rejected by reader.'
+        );
+        return;
+      }
+
+      setConnectedReader(result.readerId ?? null);
+      if (result.pinEnrolled) {
+        Alert.alert('PIN enrolled', 'This PIN is now bound to your badge on this phone.');
+      }
+      navigation.replace('PhysicalLayer', {
+        user: selectedUser,
+        threats: result.threats,
+        readerId: result.readerId,
+        rssiDbm: foundDevice?.rssi ?? bluetoothService.getConnectedDevice()?.rssi,
+      });
+    } catch (error: any) {
+      setLastMessage(error.message);
+      Alert.alert('Bluetooth error', error.message || 'Unknown Bluetooth error');
     } finally {
       setLoading(false);
     }
-  }, [selectedUser, pin, navigation]);
+  }, [selectedUser, pin, foundDevice, navigation]);
 
-  const toggleBle = () => {
-    bluetoothService.setSimulationMode(!bleEnabled);
-    setBleEnabled(!bleEnabled);
+  const toggleSimulation = () => {
+    const next = !simulationOn;
+    const applied = bluetoothService.setSimulationMode(next);
+    if (!applied) {
+      Alert.alert(
+        'Real BLE unavailable',
+        `${bluetoothService.getEnvironmentLabel()} cannot access Bluetooth hardware. Build a development client to test the radio.`
+      );
+      return;
+    }
+    setSimulationOn(next);
+    setFoundDevice(null);
     Alert.alert(
-      bleEnabled ? 'Real BLE mode' : 'Simulation mode',
-      bleEnabled
-        ? 'Real BLE hardware is now expected. Wire expo-bluetooth into bluetoothService.ts.'
-        : 'Simulation mode is on. No hardware required.'
+      next ? 'Simulation mode ON' : 'Real BLE mode',
+      next
+        ? 'Using the in-app virtual reader. No hardware required.'
+        : 'Scanning for a real BLE reader. Make sure the reader is advertising.'
     );
   };
 
@@ -125,13 +180,47 @@ export default function AuthScreen({ navigation }: any) {
         </View>
 
         <View style={styles.bleRow}>
-          <StatusBadge label="BLE" state={bleStatus} />
-          <TouchableOpacity style={styles.toggleButton} onPress={toggleBle}>
+          <StatusBadge label="BLE" state={bleState} />
+          <TouchableOpacity style={styles.toggleButton} onPress={toggleSimulation}>
             <Text style={styles.toggleText}>
-              {bleEnabled ? 'Simulation ON' : 'Simulation OFF'}
+              {simulationOn ? 'Simulation ON' : 'Real BLE'}
             </Text>
           </TouchableOpacity>
         </View>
+
+        <Text style={styles.environment}>
+          Environment: {bluetoothService.getEnvironmentLabel()} ·{' '}
+          {simulationOn ? 'virtual reader' : 'radio'}
+        </Text>
+
+        {foundDevice && (
+          <View style={styles.deviceBox}>
+            <Text style={styles.deviceTitle}>{foundDevice.name}</Text>
+            <Text style={styles.deviceMeta}>
+              {foundDevice.rssi} dBm · identity is only trusted after challenge-response
+            </Text>
+          </View>
+        )}
+
+        {connectedReader && (
+          <Text style={styles.successLine}>Authenticated reader: {connectedReader}</Text>
+        )}
+
+        {badgeKey && <Text style={styles.deviceMeta}>Badge key: {fingerprint(badgeKey)}</Text>}
+
+        {lastMessage && <Text style={styles.failureLine}>{lastMessage}</Text>}
+
+        {threats.length > 0 && (
+          <View style={styles.threatBox}>
+            <Text style={styles.threatTitle}>Security signals</Text>
+            {threats.map((threat, index) => (
+              <Text key={`${threat.type}-${index}`} style={styles.threatLine}>
+                [{threat.severity.toUpperCase()}] {threat.type.replace(/_/g, ' ')}
+                {threat.details?.reason ? ` - ${threat.details.reason}` : ''}
+              </Text>
+            ))}
+          </View>
+        )}
 
         <TouchableOpacity
           style={[styles.button, loading && styles.buttonDisabled]}
@@ -147,8 +236,10 @@ export default function AuthScreen({ navigation }: any) {
 
         <Text style={styles.hint}>
           {Platform.OS === 'web'
-            ? 'Running in web preview. Use a real device (Expo Go) for Bluetooth.'
-            : 'Tap &ldquo;Authenticate via Bluetooth&rdquo; to complete BLE challenge-response and enter the physical layer.'}
+            ? 'Web preview: Bluetooth is simulated.'
+            : simulationOn
+              ? 'Simulation: the virtual reader runs the same Ed25519 challenge-response as the real one.'
+              : 'Tap to scan for the MaxTotalSec reader, verify its pinned key, and prove your badge key.'}
         </Text>
       </View>
     </ScrollView>
@@ -205,4 +296,25 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.55 },
   buttonText: { fontSize: 16, fontWeight: '700', color: '#ffffff' },
   hint: { fontSize: 12, color: '#94a3b8', textAlign: 'center' },
+  environment: { fontSize: 11, color: '#64748b', marginBottom: 12, textAlign: 'center' },
+  deviceBox: {
+    backgroundColor: '#f1f5f9',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 10,
+  },
+  deviceTitle: { fontSize: 13, fontWeight: '700', color: '#0f172a' },
+  deviceMeta: { fontSize: 11, color: '#64748b', marginTop: 2 },
+  successLine: { fontSize: 12, fontWeight: '700', color: '#059669', marginBottom: 6 },
+  failureLine: { fontSize: 12, fontWeight: '600', color: '#dc2626', marginBottom: 8 },
+  threatBox: {
+    backgroundColor: '#fef2f2',
+    borderRadius: 8,
+    padding: 10,
+    marginBottom: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: '#dc2626',
+  },
+  threatTitle: { fontSize: 12, fontWeight: '800', color: '#991b1b', marginBottom: 4 },
+  threatLine: { fontSize: 11, color: '#7f1d1d', marginTop: 2 },
 });

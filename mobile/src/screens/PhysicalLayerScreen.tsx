@@ -1,198 +1,109 @@
 /**
- * Physical layer dashboard. After Bluetooth auth the user can:
- *   - Swipe badge at a zone reader
- *   - Open a door
- *   - Trigger camera motion
- *   - View a live feed of physical events published to MQTT
- *   - See MQTT connection status
+ * Physical layer screen after Bluetooth authentication.
+ * Only local information: authenticated user, BLE status and the security
+ * signals detected during the challenge-response. No event bus / MQTT.
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import {
-  StyleSheet,
-  View,
-  Text,
-  TouchableOpacity,
-  FlatList,
-  ActivityIndicator,
-  Alert,
-  Platform,
-} from 'react-native';
+import { useEffect, useState } from 'react';
+import { StyleSheet, View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
-import { ZONES, SIMULATED_USERS } from '../config';
 import { bluetoothService } from '../services/bluetoothService';
-import { mqttService } from '../services/mqttService';
-import { EventService } from '../services/eventService';
-import { SecurityEvent } from '../types';
-import { EventCard } from '../components/EventCard';
+import { BleConnectionState, BleThreat, SimulatedUser } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 
 export default function PhysicalLayerScreen() {
-  const navigation = useNavigation();
-  const route = useRoute();
-  const user = route.params?.user || SIMULATED_USERS[0];
+  const navigation = useNavigation<any>();
+  const route = useRoute<any>();
 
-  const [events, setEvents] = useState<SecurityEvent[]>([]);
-  const [mqttConnected, setMqttConnected] = useState(false);
-  const [connecting, setConnecting] = useState(false);
-  const [selectedZone, setSelectedZone] = useState(ZONES[0]);
-  const [bleDevice, setBleDevice] = useState<any>(null);
+  const user: SimulatedUser = route.params?.user;
+  const threats: BleThreat[] = route.params?.threats ?? [];
+  const readerId: string | undefined = route.params?.readerId;
+  const rssiDbm: number | undefined = route.params?.rssiDbm;
 
-  useEffect(() => {
-    // Connect to the same MQTT broker as the rest of the system.
-    setConnecting(true);
-    mqttService
-      .connect()
-      .then(() => {
-        setMqttConnected(true);
-        setConnecting(false);
-        return mqttService.subscribe(CONFIG_MQTT.topicCommands);
-      })
-      .catch((err) => {
-        console.warn('MQTT connect failed (demo will still work locally):', err.message);
-        setConnecting(false);
-      });
+  const [bleState, setBleState] = useState<BleConnectionState>(bluetoothService.getState());
+  const bleDevice = bluetoothService.getConnectedDevice();
 
-    // Listen for incoming command topics (lock door, disable badge, etc.)
-    mqttService.onMessage((topic, message) => {
-      if (topic === CONFIG_MQTT.topicCommands) {
-        try {
-          const cmd = JSON.parse(message);
-          Alert.alert('Physical command received', JSON.stringify(cmd));
-        } catch {
-          /* ignore */
-        }
-      }
-    });
+  useEffect(() => bluetoothService.onStateChange(setBleState), []);
 
-    return () => {
-      // keep connection open for the session
-    };
-  }, []);
-
-  const publishEvent = useCallback(async (fn: () => Promise<void>) => {
-    try {
-      await fn();
-    } catch (err: any) {
-      Alert.alert('Publish failed', err.message || 'MQTT not connected');
-    }
-  }, []);
-
-  const handleBadgeSwipe = () =>
-    publishEvent(() => EventService.publishBadgeSwipe(user.id, selectedZone.id, 'reader_01'));
-
-  const handleDoorOpen = () =>
-    publishEvent(() => EventService.publishDoorOpen(user.id, selectedZone.id));
-
-  const handleCameraMotion = () =>
-    publishEvent(() => EventService.publishCameraMotion(selectedZone.id));
-
-  const handleAnomalous = () =>
-    publishEvent(() =>
-      EventService.publishAnomalousAccess(user.id, selectedZone.id, 'Out-of-hours badge swipe (demo)')
-    );
-
-  const handleDisconnect = () => {
-    bluetoothService.disconnect();
-    mqttService.disconnect();
-    setMqttConnected(false);
+  const handleLogout = async () => {
+    await bluetoothService.disconnect();
     navigation.replace('Auth');
   };
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.header}>
         <Text style={styles.appName}>MaxTotalSec</Text>
         <Text style={styles.appSub}>Physical Layer</Text>
       </View>
 
       <View style={styles.statusBar}>
-        <StatusBadge label="MQTT" state={mqttConnected ? 'connected' : connecting ? 'scanning' : 'idle'} />
-        <StatusBadge label="BLE Reader" state={bleDevice ? 'connected' : 'idle'} />
-        <TouchableOpacity style={styles.logout} onPress={handleDisconnect}>
+        <StatusBadge label={readerId ? `BLE ${readerId}` : 'BLE Reader'} state={bleState} />
+        <TouchableOpacity style={styles.logout} onPress={handleLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
       </View>
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Authenticated as {user.name}</Text>
+        <Text style={styles.sectionTitle}>Authenticated as {user?.name}</Text>
         <Text style={styles.userMeta}>
-          {user.role} &bull; {SIMULATED_USERS.find((u) => u.id === user.id)?.zone || user.zone}
+          {user?.role} · {user?.zone}
         </Text>
 
-        <View style={styles.actions}>
-          <TouchableOpacity style={styles.actionBtn} onPress={handleBadgeSwipe}>
-            <Text style={styles.actionText}>Badge Swipe</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.actionBtn} onPress={handleDoorOpen}>
-            <Text style={styles.actionText}>Open Door</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.actionBtn} onPress={handleCameraMotion}>
-            <Text style={styles.actionText}>Camera Motion</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={[styles.actionBtn, styles.actionWarn]} onPress={handleAnomalous}>
-            <Text style={[styles.actionText, { color: '#dc2626' }]}>Anomalous Access (demo)</Text>
-          </TouchableOpacity>
-        </View>
+        <View style={styles.facts}>
+          <Text style={styles.factLabel}>Authentication method</Text>
+          <Text style={styles.factValue}>
+            BLE Ed25519 challenge-response · simulation:{' '}
+            {bluetoothService.isSimulationMode() ? 'ON' : 'OFF'}
+          </Text>
 
-        <View style={styles.zonePicker}>
-          <Text style={styles.label}>Zone</Text>
-          <View style={styles.zoneRow}>
-            {ZONES.map((z) => (
-              <TouchableOpacity
-                key={z.id}
-                style={[styles.zoneChip, selectedZone.id === z.id && styles.zoneChipActive]}
-                onPress={() => setSelectedZone(z)}
-              >
-                <Text style={[styles.zoneChipText, selectedZone.id === z.id && styles.zoneChipTextActive]}>
-                  {z.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
+          <Text style={styles.factLabel}>Verified reader</Text>
+          <Text style={styles.factValue}>{readerId ?? bleDevice?.readerId ?? 'Not verified'}</Text>
+
+          <Text style={styles.factLabel}>Signal at authentication</Text>
+          <Text style={styles.factValue}>
+            {rssiDbm !== undefined ? `${rssiDbm} dBm` : 'Unknown'}
+          </Text>
+
+          <Text style={styles.factLabel}>Environment</Text>
+          <Text style={styles.factValue}>{bluetoothService.getEnvironmentLabel()}</Text>
         </View>
       </View>
 
       <View style={styles.card}>
-        <View style={styles.sectionRow}>
-          <Text style={styles.sectionTitle}>Live Physical Event Feed</Text>
-          <TouchableOpacity style={styles.clearBtn} onPress={() => setEvents([])}>
-            <Text style={styles.clearText}>Clear</Text>
-          </TouchableOpacity>
-        </View>
-        {events.length === 0 ? (
-          <View style={styles.empty}>
-            <Text style={styles.emptyText}>No physical events yet.</Text>
-            <Text style={styles.emptyHint}>Authenticate via Bluetooth, then swipe a badge or open a door.</Text>
-          </View>
+        <Text style={styles.sectionTitle}>BLE Security Signals</Text>
+        {threats.length === 0 ? (
+          <Text style={styles.empty}>No threats detected during authentication.</Text>
         ) : (
-          <FlatList
-            data={events}
-            keyExtractor={(item) => item.timestamp}
-            renderItem={({ item }) => <EventCard event={item} />}
-            style={styles.feed}
-            contentContainerStyle={styles.feedContent}
-          />
+          threats.map((threat, index) => (
+            <View key={`${threat.type}-${index}`} style={styles.threatRow}>
+              <Text style={styles.threatType}>
+                {threat.type.replace(/_/g, ' ')} · {threat.severity.toUpperCase()}
+              </Text>
+              <Text style={styles.threatDetail}>
+                {threat.details?.reason || 'Detected during BLE authentication'}
+              </Text>
+            </View>
+          ))
         )}
+        <Text style={styles.hint}>
+          These detections are shown locally only. No events are sent to any bus.
+        </Text>
       </View>
-    </View>
+    </ScrollView>
   );
 }
 
-// Small local config reference so the screen isn't coupled to import order.
-const CONFIG_MQTT = {
-  topicEvents: 'sec/events/physical',
-  topicCommands: 'sec/commands/physical',
-};
-
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
+  content: { paddingBottom: 24 },
   header: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 8, alignItems: 'center' },
   appName: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
   appSub: { fontSize: 12, color: '#64748b' },
   statusBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'center',
     paddingHorizontal: 20,
     paddingVertical: 8,
     backgroundColor: '#ffffff',
@@ -214,38 +125,19 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a', marginBottom: 6 },
   userMeta: { fontSize: 13, color: '#64748b', marginBottom: 16 },
-  actions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap', marginBottom: 16 },
-  actionBtn: {
-    flex: 1,
-    minWidth: 90,
-    height: 40,
-    backgroundColor: '#e2e8f0',
+  facts: { gap: 4 },
+  factLabel: { fontSize: 11, fontWeight: '700', color: '#94a3b8', marginTop: 8 },
+  factValue: { fontSize: 13, color: '#334155' },
+  threatRow: {
+    backgroundColor: '#fef2f2',
     borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+    padding: 10,
+    marginBottom: 8,
+    borderLeftWidth: 3,
+    borderLeftColor: '#dc2626',
   },
-  actionWarn: { backgroundColor: '#fee2e2' },
-  actionText: { fontSize: 12, fontWeight: '700', color: '#334155' },
-  zonePicker: { marginBottom: 16 },
-  label: { fontSize: 12, fontWeight: '600', color: '#334155', marginBottom: 6 },
-  zoneRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
-  zoneChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    backgroundColor: '#f1f5f9',
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#cbd5e1',
-  },
-  zoneChipActive: { backgroundColor: '#dbeafe', borderColor: '#2563eb' },
-  zoneChipText: { fontSize: 12, fontWeight: '600', color: '#475569' },
-  zoneChipTextActive: { color: '#1d4ed8' },
-  sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
-  clearBtn: { paddingHorizontal: 8, paddingVertical: 4 },
-  clearText: { fontSize: 12, fontWeight: '600', color: '#2563eb' },
-  feed: { flex: 1 },
-  feedContent: { paddingBottom: 16 },
-  empty: { alignItems: 'center', paddingVertical: 30 },
-  emptyText: { fontSize: 14, color: '#64748b', fontWeight: '600' },
-  emptyHint: { fontSize: 12, color: '#94a3b8', textAlign: 'center', marginTop: 4 },
+  threatType: { fontSize: 12, fontWeight: '800', color: '#991b1b' },
+  threatDetail: { fontSize: 11, color: '#7f1d1d', marginTop: 3 },
+  empty: { fontSize: 13, color: '#059669' },
+  hint: { fontSize: 11, color: '#94a3b8', marginTop: 12 },
 });

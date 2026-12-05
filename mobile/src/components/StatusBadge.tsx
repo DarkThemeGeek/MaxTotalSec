@@ -2,15 +2,26 @@
  * Small colored status pill used for MQTT / BLE connection state.
  */
 
-import React from 'react';
 import { StyleSheet, View, Text } from 'react-native';
 
-type State = 'connected' | 'scanning' | 'idle' | 'error';
+type State =
+  | 'connected'
+  | 'scanning'
+  | 'connecting'
+  | 'authenticating'
+  | 'idle'
+  | 'disconnected'
+  | 'failed'
+  | 'error';
 
 const STATE_STYLES: Record<State, { bg: string; text: string; dot: string }> = {
   connected: { bg: '#dcfce7', text: '#166534', dot: '#16a34a' },
   scanning: { bg: '#fef3c7', text: '#92400e', dot: '#d97706' },
+  connecting: { bg: '#fef3c7', text: '#92400e', dot: '#d97706' },
+  authenticating: { bg: '#fef3c7', text: '#92400e', dot: '#d97706' },
   idle: { bg: '#f1f5f9', text: '#475569', dot: '#94a3b8' },
+  disconnected: { bg: '#f1f5f9', text: '#475569', dot: '#94a3b8' },
+  failed: { bg: '#fee2e2', text: '#991b1b', dot: '#dc2626' },
   error: { bg: '#fee2e2', text: '#991b1b', dot: '#dc2626' },
 };
 
