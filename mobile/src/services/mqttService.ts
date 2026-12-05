@@ -7,8 +7,7 @@
  */
 
 import mqtt, { IClientOptions, MqttClient } from 'mqtt';
-import { SecurityEvent } from '../types';
-import { CONFIG } from '../config';
+import { CONFIG, getBrokerUrl } from '../config';
 
 class MqttService {
   private client: MqttClient | null = null;
@@ -29,7 +28,7 @@ class MqttService {
     }
 
     this.connecting = true;
-    const brokerUrl = url || CONFIG.mqtt.brokerUrl;
+    const brokerUrl = url || getBrokerUrl();
 
     return new Promise((resolve, reject) => {
       this.connectResolve = resolve;
@@ -88,8 +87,7 @@ class MqttService {
         reject(new Error('MQTT not connected'));
         return;
       }
-      const buffer = Buffer.from(JSON.stringify(payload));
-      this.client.publish(topic, buffer, { qos: CONFIG.mqtt.qos }, (err) => {
+      this.client.publish(topic, JSON.stringify(payload), { qos: CONFIG.mqtt.qos }, (err) => {
         if (err) reject(err);
         else resolve();
       });

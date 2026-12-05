@@ -7,7 +7,7 @@
 
 import { SecurityEvent, PhysicalEventDetails, Severity } from '../types';
 import { mqttService } from './mqttService';
-import { CONFIG } from '../config';
+import { CONFIG, getBrokerUrl } from '../config';
 
 export class EventService {
   static buildPhysicalEvent(
@@ -26,7 +26,7 @@ export class EventService {
         ...details,
         method: 'ble',
         source: 'mobile_app',
-        broker: CONFIG.mqtt.brokerUrl,
+        broker: getBrokerUrl(),
       },
       severity,
     };

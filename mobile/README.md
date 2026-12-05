@@ -36,12 +36,23 @@ default, so no Bluetooth hardware is required for the day-2 demo.
 ## MQTT broker (Mosquitto)
 
 The rest of your system (honeypots, AI engine, dashboard) should already be
-running a Mosquitto broker. Point the app at it by setting
-`EXPO_PUBLIC_MQTT_BROKER` or editing `src/config.ts`:
+running a Mosquitto broker. The broker URL is resolved dynamically by
+`getBrokerUrl()` in `src/config.ts` — **nothing is hardcoded**:
 
-```bash
-EXPO_PUBLIC_MQTT_BROKER=ws://<broker-host>:9001 npx expo start
+1. **LAN mode (recommended, no config needed):** run `npx expo start --lan --port 8083`.
+   The app auto-detects your PC's LAN IP from Expo's host URI and connects to
+   `ws://<pc-ip>:9001`. Just make sure the phone and PC are on the same Wi-Fi.
+
+2. **Tunnel mode:** the phone can't reach your PC's LAN IP directly, so set an
+   env var in your terminal before starting (PowerShell):
+
+```powershell
+$env:EXPO_PUBLIC_MQTT_BROKER="ws://192.168.1.100:9001"
+npx expo start --tunnel --port 8083
 ```
+
+Replace `192.168.1.100` with your PC's actual LAN IP. This is a runtime env var
+— no code changes required.
 
 ### mosquitto.conf
 

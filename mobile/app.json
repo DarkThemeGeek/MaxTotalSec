@@ -36,14 +36,6 @@
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    },
-    "plugins": [
-      [
-        "expo-bluetooth",
-        {
-          "bluetoothAlwaysPermission": "Allow MaxTotalSec to use Bluetooth to authenticate with physical readers."
-        }
-      ]
-    ]
+    }
   }
 }

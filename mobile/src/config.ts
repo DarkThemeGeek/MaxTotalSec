@@ -1,18 +1,39 @@
 /**
  * Configuration for the physical-layer mobile app.
  *
- * Point BROKER_URL at the same Mosquitto broker used by the rest of the
- * two-day-plan system (default MQTT over WebSocket port 9001, or raw MQTT
- * on 1883 if your broker exposes it directly).
+ * The MQTT broker URL is resolved dynamically by getBrokerUrl() so nothing
+ * is hardcoded. Resolution order:
+ *   1. EXPO_PUBLIC_MQTT_BROKER env var (set when starting Expo)
+ *   2. Auto-derived from Expo's hostUri (LAN mode) -> ws://<host>:9001
+ *   3. Fallback ws://localhost:9001
  */
+
+import Constants from 'expo-constants';
+
+/** Resolve the MQTT broker URL at runtime without hardcoding an IP. */
+export function getBrokerUrl(): string {
+  // 1. Explicit env var (set at start time, inlined by Expo at build time)
+  const envBroker = process.env.EXPO_PUBLIC_MQTT_BROKER;
+  if (envBroker) return envBroker;
+
+  // 2. Derive host from Expo dev server hostUri (works with --lan)
+  //    hostUri looks like "192.168.1.100:8083" or "abc.ngrok.app:80"
+  const hostUri = Constants.expoConfig?.hostUri || (Constants as any).manifest?.hostUri;
+  if (hostUri) {
+    const host = hostUri.split(':')[0];
+    // Only use auto-detection for numeric LAN IPs; tunnel hostnames can't
+    // reach a local Mosquitto instance directly.
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      return `ws://${host}:9001`;
+    }
+  }
+
+  // 3. Fallback (works only if broker runs on the same device)
+  return 'ws://localhost:9001';
+}
 
 export const CONFIG = {
   mqtt: {
-    // Change this to your broker. Mosquitto with the websockets plugin:
-    //   ws://<broker-host>:9001
-    // Raw MQTT (if your network allows it):
-    //   mqtt://<broker-host>:1883
-    brokerUrl: process.env.EXPO_PUBLIC_MQTT_BROKER || 'ws://localhost:9001',
     topicEvents: 'sec/events/physical',
     topicCommands: 'sec/commands/physical',
     clientId: `mobile_${Math.random().toString(16).slice(2, 8)}`,

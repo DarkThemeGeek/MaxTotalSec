@@ -181,7 +181,6 @@ export default function PhysicalLayerScreen() {
 
 // Small local config reference so the screen isn't coupled to import order.
 const CONFIG_MQTT = {
-  brokerUrl: 'ws://localhost:9001',
   topicEvents: 'sec/events/physical',
   topicCommands: 'sec/commands/physical',
 };
