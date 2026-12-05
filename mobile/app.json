@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "MaxTotalSec Physical Layer",
+    "slug": "max-total-sec-physical",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "plugins": [
+      "./plugins/withBlePermissions",
+      "expo-secure-store"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.maxtotalsec.physical",
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "MaxTotalSec needs Bluetooth to authenticate with badge readers and door sensors."
+      }
+    },
+    "android": {
+      "package": "com.maxtotalsec.physical"
+    }
+  }
+}
