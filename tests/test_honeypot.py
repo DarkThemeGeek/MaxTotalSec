@@ -9,7 +9,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from ai import rules, summarize as summ
+from ai.adapter import rules, summarize as summ
 from ai.explain import explain
 from ai.model import analyze_event, train
 from ai.rules import reset_honeypot_memory

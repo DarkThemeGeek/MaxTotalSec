@@ -37,11 +37,22 @@ def test_replayed_event_is_deduplicated():
     record("replayed event id published twice (verify dedupe in DB)", True, f"id={eid}")
 
 def test_topic_injection_ignored():
-    # Wildcard-like or oversized topics should not crash the broker or worker.
-    mqtt_publish("secsys/#/../../etc", {"x": 1})
-    mqtt_publish("secsys/" + "a" * 4000, {"x": 1})
-    record("odd topics handled without broker crash", port_open_mqtt())
+    # 1. Wildcards are illegal in publish topics. The client should refuse them.
+    try:
+        mqtt_publish("secsys/#/../../etc", {"x": 1})
+        client_refused = False
+    except ValueError:
+        client_refused = True
+    record("wildcard publish topic refused by client", client_refused,
+           "paho rejects '#' in publish topics")
 
+    # 2. Oversized topic: the broker should not crash.
+    try:
+        mqtt_publish("secsys/" + "a" * 4000, {"x": 1})
+    except Exception:
+        pass  # a rejection here is acceptable
+    record("oversized topic handled without broker crash", port_open_mqtt())
+    
 def port_open_mqtt():
     from helpers import port_open
     return port_open(MQTT_HOST, MQTT_PORT)

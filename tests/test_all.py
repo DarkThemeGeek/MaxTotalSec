@@ -2,7 +2,7 @@ import subprocess
 import sys
 from helpers import RESULTS
 
-MODULES = ["test_honeypot", "test_api", "test_mqtt", "test_postgres"]
+MODULES = ["test_honeypot_1", "test_api", "test_mqtt", "test_postgres"]
 
 for m in MODULES:
     print(f"\n=== {m} ===")
