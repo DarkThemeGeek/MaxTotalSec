@@ -1,9 +1,10 @@
 /**
  * Configuration for the physical-layer mobile app.
- * Bluetooth-only: no event bus, no broker, no network topics.
+ * Bluetooth challenge-response with a badge reader; every badge tap is then
+ * published to the MaxTotalSec event bus (MQTT over WebSockets, port 9001).
  */
 
-import type { SimulatedUser } from './types';
+import type { SimulatedUser, Zone } from './types';
 
 export const CONFIG = {
   ble: {
@@ -57,25 +58,53 @@ export const CONFIG = {
   },
 };
 
+/**
+ * Event bus + API on the laptop. The phone can NOT use "localhost" (that is the
+ * phone itself). Leave these empty to use the laptop's Wi-Fi IP that Expo already
+ * knows (the address in the QR code), or set them in mobile/.env, e.g.
+ *   EXPO_PUBLIC_MQTT_URL=ws://192.168.1.23:9001
+ *   EXPO_PUBLIC_API_URL=http://192.168.1.23:8000/api/v1
+ * The broker address can also be changed on the login screen.
+ */
+export const NETWORK = {
+  mqttUrl: process.env.EXPO_PUBLIC_MQTT_URL || '',
+  apiUrl: process.env.EXPO_PUBLIC_API_URL || '',
+  mqttPort: 9001,
+  apiPort: 8000,
+  publishTimeoutMs: 5000,
+};
+
+/** Doors with a badge reader. Same ids as the backend (db/init.sql, table zones). */
+export const ZONES: Zone[] = [
+  { id: 'office_a', name: 'Office A', readerId: 'reader_01' },
+  { id: 'server_room', name: 'Server Room', readerId: 'reader_02' },
+  { id: 'office_b', name: 'Office B', readerId: 'reader_03' },
+  { id: 'lab', name: 'Lab', readerId: 'reader_04' },
+];
+
+/**
+ * Demo users: same ids and names as docs/users.json and the backend (u-<name>).
+ * Buttons show `name`; events send `id`. `zone` is the door pre-selected for the user.
+ */
 export const SIMULATED_USERS: SimulatedUser[] = [
-  { id: 'user_01', name: 'Alice Chen', role: 'employee', zone: 'zone_01' },
-  { id: 'user_02', name: 'Bob Rivera', role: 'employee', zone: 'zone_01' },
-  { id: 'user_03', name: 'Carol Kim', role: 'employee', zone: 'zone_02' },
-  { id: 'user_04', name: 'David Okafor', role: 'contractor', zone: 'zone_03' },
-  { id: 'user_05', name: 'Eva Schmidt', role: 'employee', zone: 'zone_01' },
-  { id: 'user_06', name: 'Frank Wu', role: 'employee', zone: 'zone_04' },
-  { id: 'user_07', name: 'Grace Mbogo', role: 'manager', zone: 'zone_03' },
-  { id: 'user_08', name: 'Hana Tanaka', role: 'employee', zone: 'zone_02' },
-  { id: 'user_09', name: 'Ivan Petrov', role: 'contractor', zone: 'zone_05' },
-  { id: 'user_10', name: 'Julia Mendez', role: 'employee', zone: 'zone_01' },
-  { id: 'user_11', name: 'Kwame Asare', role: 'employee', zone: 'zone_04' },
-  { id: 'user_12', name: 'Lina Zhou', role: 'senior', zone: 'zone_03' },
-  { id: 'user_13', name: 'Marek Nowak', role: 'employee', zone: 'zone_02' },
-  { id: 'user_14', name: 'Nina Petrova', role: 'contractor', zone: 'zone_01' },
-  { id: 'user_15', name: 'Omar Khalid', role: 'employee', zone: 'zone_05' },
-  { id: 'user_16', name: 'Priya Nair', role: 'manager', zone: 'zone_04' },
-  { id: 'user_17', name: 'Quinn Olsen', role: 'employee', zone: 'zone_01' },
-  { id: 'user_18', name: 'Ravi Singh', role: 'senior', zone: 'zone_02' },
-  { id: 'user_19', name: 'Sofia Iglesias', role: 'employee', zone: 'zone_03' },
-  { id: 'user_20', name: 'Tommy Le', role: 'contractor', zone: 'zone_05' },
+  { id: 'u-alice', name: 'Alice', role: 'employee', zone: 'office_a' },
+  { id: 'u-andrei', name: 'Andrei', role: 'sysadmin', zone: 'server_room' },
+  { id: 'u-bogdan', name: 'Bogdan', role: 'employee', zone: 'office_a' },
+  { id: 'u-carmen', name: 'Carmen', role: 'executive', zone: 'office_b' },
+  { id: 'u-dan', name: 'Dan', role: 'employee', zone: 'office_a' },
+  { id: 'u-elena', name: 'Elena', role: 'finance', zone: 'office_b' },
+  { id: 'u-florin', name: 'Florin', role: 'employee', zone: 'office_a' },
+  { id: 'u-gabriela', name: 'Gabriela', role: 'employee', zone: 'office_b' },
+  { id: 'u-horia', name: 'Horia', role: 'employee', zone: 'office_a' },
+  { id: 'u-ioana', name: 'Ioana', role: 'employee', zone: 'office_b' },
+  { id: 'u-kira', name: 'Kira', role: 'engineer', zone: 'lab' },
+  { id: 'u-liviu', name: 'Liviu', role: 'employee', zone: 'office_a' },
+  { id: 'u-mara', name: 'Mara', role: 'employee', zone: 'office_b' },
+  { id: 'u-nicu', name: 'Nicu', role: 'employee', zone: 'office_a' },
+  { id: 'u-oana', name: 'Oana', role: 'employee', zone: 'office_b' },
+  { id: 'u-paul', name: 'Paul', role: 'employee', zone: 'office_a' },
+  { id: 'u-raluca', name: 'Raluca', role: 'employee', zone: 'office_b' },
+  { id: 'u-sorin', name: 'Sorin', role: 'employee', zone: 'office_a' },
+  { id: 'u-tudor', name: 'Tudor', role: 'employee', zone: 'office_b' },
+  { id: 'u-vlad', name: 'Vlad', role: 'engineer', zone: 'lab' },
 ];

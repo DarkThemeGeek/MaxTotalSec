@@ -15,7 +15,7 @@ import numpy as np
 from sklearn.ensemble import IsolationForest
 
 from ai.adapter import normalize
-from ai.features import build_baselines, extract_features
+from ai.features import build_baselines, extract_features, is_user_entity
 from ai.rules import rule_score
 
 MODEL_PATH = Path("models/isolation_forest.joblib")
@@ -47,6 +47,8 @@ def train(entities: list[dict], events: list[dict]) -> None:
     `entities` is not used yet; it's kept so the backend contract stays the same."""
     global _bundle
     events = [normalize(e) for e in events]   # backend format -> internal format
+    # The model learns PERSON behaviour, so devices/zones (e.g. honeypot attackers) are left out.
+    events = [e for e in events if is_user_entity(e)]
 
     # 1. Each user's normal habits (usual hours, average MB, devices, countries).
     baselines = build_baselines(events)
@@ -103,6 +105,8 @@ def score_many(events: list[dict]) -> list[dict]:
 
     results = []
     for e, f, a in zip(events, feats, anomaly):
+        if not is_user_entity(e):
+            a = 0.0   # no personal baseline for devices/zones -> only rules decide
         r, fired = rule_score(e, f)
         results.append({"anomaly": round(float(a), 1), "rule": r,
                         "final": round(max(float(a), r), 1),   # final_risk = max(rule, anomaly)
@@ -205,13 +209,24 @@ def main():
     ]
     reset_travel_memory()   # start the demo with a clean location history
     print("\n=== Backend examples (Andrei) ===")
+    scored = []
     for e in backend_examples:
         r = analyze_event(e)
+        scored.append({**e, "final": r["final"], "reasons": r["reasons"]})
         print(f"{e['timestamp']} {e['event_type']} {e['details']['city']}  (event_id {r['event_id'][:8]}...)")
         print(f"    anomaly {r['anomaly']:5}  rule {r['rule']:3}  FINAL {r['final']:5}")
         print(f"    rules fired: {r['rules_fired'] or '-'}")
         for reason in r["reasons"]:
             print(f"    - {reason}")
+
+    # 4. Incident summary for the two Andrei events (template if no ANTHROPIC_API_KEY).
+    from ai.summarize import summarize
+    incident = {"id": "INC-042", "user": "u-andrei",
+                "title": "Badge-in followed by VPN login from another continent",
+                "score": max(s["final"] for s in scored), "layers": ["physical", "digital"],
+                "events": scored}
+    print("\n=== Incident summary ===")
+    print(summarize(incident))
 
 
 # Only runs when executed directly, NOT when the backend imports this file.

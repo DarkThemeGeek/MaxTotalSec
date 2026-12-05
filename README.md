@@ -1,110 +1,150 @@
 # MaxTotalSec
 
-Project for PoliHack V.20 — integrated security demo: digital honeypots,
-AI-driven behavioral analysis, and a Bluetooth physical layer.
+**PoliHack v20 – Cybersecurity track.** One control room for three layers of defense:
+**physical** (BLE badges, zones), **digital** (VPN, file server, honeypots) and **AI** (behavioral scoring,
+shadow-AI detection, LLM summaries with prompt-injection safeguards). It **detects** attacks no single layer
+sees, **deceives** attackers with honeypots and honeytokens, and **blocks** them, always with a human approving.
 
-## What runs today
+## Start everything (one command)
 
-The phone app is **Bluetooth-only**: pick a demo user, enter a PIN, and run an
-Ed25519 challenge-response handshake with a badge reader (proximity
-verification). Threat signals are shown locally on the phone. There is no MQTT
-event bus and no event feed anymore.
-
-`backend/` and `mobile/mosquitto.conf` are leftovers from the earlier MQTT
-design. They are kept for reference but are **not started** by the scripts.
-
-## One-command startup (Linux / macOS)
-
-From a shell, in this folder:
+Requirements: Docker Desktop (Engine running).
 
 ```bash
-./start-all.sh
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+docker compose up -d --build
 ```
 
-This installs dependencies on first run (`npm install` in `mobile/`) and starts
-Expo in this terminal with a QR code to scan in **Expo Go**. Expo Go runs the
-app in simulation mode, so no Bluetooth hardware is needed.
+| What | Where |
+|---|---|
+| API + interactive docs | http://localhost:8000/docs |
+| Live feed (WebSocket) | `ws://localhost:8000/api/v1/events/stream?token=<JWT>` |
+| MQTT event bus | `localhost:1883` (WebSockets `9001`) |
+| Control room console | http://localhost:3000 |
+| Honeypot (decoys) | fake SSH `localhost:2222`, fake admin page http://localhost:8080/admin |
+| PostgreSQL | `localhost:5432`, db `maxtotalsec`, user `mts` |
+
+Demo logins: `analyst / analyst123`, `responder / responder123`, `admin / admin123`.
+
+## Run the demo scenarios
 
 ```bash
-./start-all.sh --expo-port 8084          # custom Expo port
-./start-all.sh --tunnel                  # phone on a different network
-./start-all.sh --no-install              # skip npm install
+docker compose run --rm worker python -m simulator.impossible_travel   # physical + digital
+docker compose run --rm worker python -m simulator.insider             # insider leak + shadow AI + honeytoken
+docker compose run --rm worker python -m simulator.honeypot_scan       # outside attacker on our decoys
+docker compose logs worker --tail 30
 ```
 
-To stop it, press Ctrl+C in that terminal, or from another terminal:
+1. **Credential theft / impossible travel**: Andrei badges into the Cluj server room at 04:00 (amber),
+   "Andrei" logs in via VPN from São Paulo 5 minutes later (red). One incident, two layers.
+   Proposed: revoke session, disable badge, block IP.
+2. **Insider + shadow AI**: Elena logs in at 23:30, downloads 800 MB (28× her average), uploads it to
+   chatgpt.com, then opens a honeytoken file. One incident that escalates at every step.
+3. **Honeypot scan**: an unknown IP probes the decoy SSH/admin page, reads a decoy `.env` and tries the fake
+   AWS key inside it. Incident on the IP, block at the firewall proposed.
+
+### Live honeypot (instead of scenario 3)
 
 ```bash
-./stop-all.sh                            # stop Expo on port 8083
-./stop-all.sh --port 8084 --all          # custom port / any Expo server
+nc localhost 2222            # login admin / admin, then: ls, cat .env, whoami, exit
+curl http://localhost:8080/admin
+curl http://localhost:8080/.env
 ```
 
-Phone and computer must be on the same Wi-Fi for LAN mode. Node.js 18+ and npm
-are required.
+- **What it is:** `honeypot/server.py` runs a fake SSH server and a fake admin page.
+- **What's published:** every interaction goes to `secsys/honeypot/{ssh|http}`. A command scores 95, and the console opens an incident on the attacker IP with `block_ip` proposed.
+- **Safety:** nothing the attacker types is executed; all answers are canned text, and the AWS key it serves is a decoy.
+- **Attacker IP on a Mac:** Docker Desktop hides the real source address, so attacks show up as `192.168.65.1`.
 
-## One-command startup (Windows)
+## How it works
 
-From PowerShell, in this folder:
-
-```powershell
-.\start-all.ps1
+```
+ phone app (BLE badges) ─┐
+ honeypot / honeytokens ─┼─► MQTT secsys/... ─► worker ─► PostgreSQL ─► API (REST + WebSocket) ─► console / phone
+ simulators (digital)   ─┘                       │                         │
+                                                 └─ Behavioral AI (ai/)     └─ approvals ─► secsys/actions/{id}/result
 ```
 
-This starts the Expo dev server in this window — scan the QR code with Expo Go.
-Use `.\start-all.ps1 -Tunnel` if the phone is on a different network. Stop with
-Ctrl+C or `.\stop-all.ps1`.
+- **worker** (`backend/worker`): normalizes every message to one event schema, enriches badge events with the
+  zone's location, scores each event with the AI (`ai.model.analyze_event`), stores it, and correlates events of
+  the same person/IP within 15 minutes into **incidents**. For each incident it **proposes** responses, which wait
+  for a human (`pending_approval`) and trigger a push notification.
+- **AI** (`ai/`, see [docs/AI_INPUT.md](docs/AI_INPUT.md)): per-user baselines + Isolation Forest + rules
+  (impossible travel, honeytoken, cloned badge, new country/device, download volume, shadow AI). Every score comes
+  with human-readable reasons. `summarize()` writes an advisory incident summary (Claude if `ANTHROPIC_API_KEY`
+  is set, template offline), and the LLM can never hide a high score or trigger an action.
+- **API** (`backend/app`, contract in [docs/API_CONTRACT.md](docs/API_CONTRACT.md)): JWT login with roles
+  (analyst / responder / admin), events, incidents with timeline, risk scores, zones, honeypot hits,
+  actions with approve / reject / reverse, AI summaries, Expo push tokens.
 
-## Manual startup (any platform)
+## AI module (`ai/`)
 
+Behavioral AI that scores every event 0–100 and explains why.
+
+- **Anomaly detection:** Isolation Forest trained on normal behaviour only (synthetic, GDPR-safe:
+  20 users × 30 days). Learns per-user habits: usual hours, weekends, download size, devices, countries.
+- **Rules for the known-dangerous:** honeytoken = 100, honeypot = 80–95, cloned badge (invalid signature) = 90,
+  impossible travel (> 900 km/h) = 85, 5× usual download = 80, upload to an AI site after a big download
+  (shadow AI) = 75, new country = 70, new device = 60.
+- **Final score** = max(rule, anomaly). ≥ 70 opens an incident; 50–69 joins an existing one.
+- **Explainable:** every score comes with human-readable reasons.
+- **Summaries:** `summarize(incident)` writes an advisory summary. Event text is treated as untrusted
+  (prompt-injection safe), the LLM never triggers actions, and every call is logged.
+  Works offline with a template if no API key is set.
+- **Demo switch:** `MTS_IGNORE_WEEKEND=1` (the hackathon runs on a weekend).
+- **Results:** 98% of normal events score under 50; every attack scenario is caught.
+
+Public API: `train`, `score_event`, `analyze_event`, `explain`, `summarize`. See [docs/AI_INPUT.md](docs/AI_INPUT.md).
+
+## Compliance (NIS2 / DORA)
+
+| Requirement | Where in MaxTotalSec |
+|---|---|
+| Incident detection and handling | Cross-layer correlation into incidents with a full timeline |
+| Logging and traceability | Every event, score, reason, action, approver and LLM call is stored |
+| Human oversight of automated decisions | System actions are only proposed, a responder approves, everything is reversible |
+| Access control | Role-based API (analyst / responder / admin), badge disable, zone lock |
+| Data protection (GDPR) | Synthetic data only; LLM input is minimized and logged |
+
+## Repository
+
+| Folder | Owner | What |
+|---|---|---|
+| `backend/`, `db/`, `simulator/`, `docker-compose.yml` | Backend | API, worker, database, scenarios |
+| `ai/`, `tests/`, `data/`, `docs/AI_INPUT.md` | AI | Behavioral AI and its tests |
+| `mobile/` | Phone app | Expo app: BLE badge, alerts, approvals |
+| `honeypot/` | Honeypot | Fake SSH (2222) + fake admin page (8080), publishes to MQTT |
+| `console/` | Console | React dashboard (http://localhost:3000) |
+
+## Phone app (`mobile/`)
+
+Expo app for the physical layer: pick a demo user, enter a PIN, and run an Ed25519
+challenge-response with a badge reader. Needs the **Expo Go** app on the phone.
+
+**With Docker (no Node.js needed):**
 ```bash
-cd mobile
-npm install
-npx expo start --lan --port 8083
+./start-mobile-docker.sh      # finds the laptop's Wi-Fi IP, starts everything + Expo, shows the QR code
+./start-mobile-docker.sh 192.168.1.23   # or give the IP yourself
+docker compose logs -f mobile # QR code / app logs again
+docker compose stop mobile    # stop the phone app server
+```
+Scan the QR code with Expo Go (or type `exp://<laptop IP>:8083` in Expo Go). If the Wi-Fi IP changes, run the script again.
+
+**Without Docker** (needs Node.js 18+):
+```bash
+./start-all.sh                # Linux / macOS: npm install (first run) + Expo with a QR code
+./start-all.sh --tunnel       # phone on a different network
+.\start-all.ps1               # Windows PowerShell
+./stop-all.sh                 # stop Expo
 ```
 
-## Expo Go vs. real Bluetooth
+Expo Go runs the app in **simulation mode** (a virtual reader runs the same challenge-response),
+so no Bluetooth hardware is needed. Real BLE needs a development build: see `mobile/README.md`.
 
-- **Expo Go (default):** simulation mode. A virtual reader runs the same
-  Ed25519 challenge-response as real hardware. This is the demo path.
-- **Real BLE:** Expo Go does not contain the `react-native-ble-plx` native
-  module. You need a development build:
+- **Badge taps:** every tap is published to `secsys/physical/{zone}/{reader}` over MQTT WebSockets (port 9001). The backend stores it and the AI scores it.
+- **Control room screen:** a responder can approve or reject actions from the phone.
+- **Laptop address:** the phone must use the **laptop's Wi-Fi IP**, not `localhost`.
+  - **Default:** the IP Expo serves the app from.
+  - **Override:** set `EXPO_PUBLIC_MQTT_URL=ws://<laptop IP>:9001` and `EXPO_PUBLIC_API_URL=http://<laptop IP>:8000/api/v1` in `mobile/.env`, or edit the address on the login screen.
+  - **Find the IP:** `ipconfig getifaddr en0` (macOS).
 
-  ```bash
-  cd mobile
-  npm install expo-dev-client
-  npx expo run:android
-  npx expo start --dev-client
-  ```
-
-  Also set `EXPO_PUBLIC_READER_PUBLIC_KEY` to the reader's Ed25519 public key
-  (see `mobile/tools/reader-keygen.js`). Do not install `expo-dev-client` when
-  using Expo Go: it makes the QR code a development-build URL that Expo Go
-  cannot open (it will just return to the Expo Go menu).
-
-## Project layout
-
-```
-├── start-all.sh           # One-command startup (Linux / macOS)
-├── stop-all.sh            # Stop Expo (Linux / macOS)
-├── start-all.ps1          # One-command startup (Windows)
-├── stop-all.ps1           # Stop Expo (Windows)
-├── mobile/                # React Native + Expo phone app (physical layer)
-│   ├── App.tsx            # Auth -> PhysicalLayer navigation
-│   ├── app.json
-│   ├── metro.config.js
-│   └── src/
-│       ├── config.ts      # BLE UUIDs, policies, simulated users
-│       ├── services/      # BLE transport, challenge-response, crypto
-│       ├── screens/       # Auth, PhysicalLayer
-│       └── components/
-└── backend/               # Legacy MQTT event consumer (unused by the app)
-```
-
-## Data flow (local, on the phone)
-
-```
-Phone scans/connects to BLE reader
-  -> Ed25519 challenge-response + replay/signal checks
-  -> authenticated screen + locally displayed threat signals
-```
-
-See `mobile/README.md` for app details.
+All data in this repository is synthetic.

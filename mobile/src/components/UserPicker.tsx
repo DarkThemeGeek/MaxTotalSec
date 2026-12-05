@@ -3,7 +3,6 @@
  * Keeps the UI dependency-free (no third-party pickers).
  */
 
-import React from 'react';
 import { StyleSheet, View, Text, TouchableOpacity } from 'react-native';
 import { SimulatedUser } from '../types';
 
@@ -24,7 +23,8 @@ export function UserPicker({ value, users, onChange }: Props) {
             style={[styles.chip, active && styles.chipActive]}
             onPress={() => onChange(u.id)}
           >
-            <Text style={[styles.text, active && styles.textActive]}>{u.id}</Text>
+            {/* Show the readable name; the id (u-...) is what gets sent. */}
+            <Text style={[styles.text, active && styles.textActive]}>{u.name}</Text>
           </TouchableOpacity>
         );
       })}

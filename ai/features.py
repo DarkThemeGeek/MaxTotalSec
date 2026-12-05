@@ -9,6 +9,7 @@ Two kinds of features:
             hour_distance, unusual_weekend, download_ratio, new_device, new_country
 """
 
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -27,6 +28,13 @@ ALL_USERS = "_all"
 MIN_HABIT_DAYS = 2
 
 
+def ignore_weekend() -> bool:
+    """Demo setting: MTS_IGNORE_WEEKEND=1 -> treat every event as a weekday when scoring
+    (is_weekend = unusual_weekend = 0, so the weekend rule and weekend reason don't fire).
+    Default OFF. Read on every call, so it can be switched without restarting."""
+    return os.environ.get("MTS_IGNORE_WEEKEND") == "1"
+
+
 def _parse_time(event: dict) -> datetime:
     # "Z" means UTC; older Python versions need it written as "+00:00".
     utc = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
@@ -37,6 +45,13 @@ def _user_id(event: dict) -> str:
     return event.get("entity", {}).get("id", "unknown")
 
 
+def is_user_entity(event: dict) -> bool:
+    """True if the event is about a person. Devices (e.g. an attacker IP on a honeypot)
+    and zones have no personal baseline, so personal features/rules don't apply.
+    A missing entity.type counts as "user" (older internal events don't set it)."""
+    return (event.get("entity") or {}).get("type", "user") == "user"
+
+
 # --- Baselines: learn each user's normal habits -----------------------------
 def build_baselines(events: list[dict]) -> dict:
     """Return {user_id: baseline} where a baseline holds that user's usual
@@ -44,6 +59,8 @@ def build_baselines(events: list[dict]) -> dict:
     Also adds an ALL_USERS baseline (everyone together) as a fallback."""
     groups = {ALL_USERS: []}
     for e in events:
+        if not is_user_entity(e):
+            continue                     # devices/zones have no personal habits
         groups.setdefault(_user_id(e), []).append(e)
         groups[ALL_USERS].append(e)
 
@@ -88,6 +105,8 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
     hour = ts.hour                                                    # 0-23
     is_off_hours = 1 if (hour < WORK_START or hour >= WORK_END) else 0
     is_weekend = 1 if ts.weekday() >= 5 else 0                        # Sat=5, Sun=6
+    if ignore_weekend():
+        is_weekend = 0                                                # demo setting: every day is a weekday
     download_mb = float(details.get("size_mb", 0))                    # 0 if not a download
 
     features = {
@@ -97,6 +116,13 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
         "download_mb": download_mb,
     }
     if baselines is None:
+        return features
+
+    if not is_user_entity(event):
+        # Not a person (e.g. an attacker IP): no baseline to compare with -> all neutral.
+        # (Before this, an unknown device was compared to "all users" and got
+        # "new country for users (DE)" by accident.)
+        features.update(hour_distance=0, unusual_weekend=0, download_ratio=0.0, new_device=0, new_country=0)
         return features
 
     # Personal features: compare to this user's baseline

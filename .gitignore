@@ -1,31 +1,49 @@
-# Python virtual environment and caches
+# Secrets (API keys). Keep .env.example tracked as a template.
+.env
+.env.*
+!.env.example
+
+# Python
 .venv/
 __pycache__/
+*.pyc
 .pytest_cache/
 .ipynb_checkpoints/
 
-# Secrets (API keys). Keep .env.example tracked as a template.
-# Dependencies
+# Trained model files (rebuilt by train() at backend startup)
+models/
+
+# Node
 node_modules/
+dist/
+
+# IDEs
+.idea/
+.vscode/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# AI summary logs (LLM inputs/outputs)
+logs/
+# --- From main: phone app (Expo / Node), IDEs, OS, local state ---
+# Python virtual environment and caches
+
+# Dependencies
 
 # Expo / React Native build artifacts
 .expo/
-dist/
 web-build/
 *.hbc
 *.bundle
 *.map
 
 # Local env files (EXPO_PUBLIC_* values are passed at start time, not committed)
-.env
-.env.*
-!.env.example
 
 # Trained model files (rebuilt by train())
-models/
 
 # macOS
-.DS_Store
 # Logs
 *.log
 npm-debug.log*
@@ -38,13 +56,8 @@ expo-debug.log*
 .expo-shared/
 
 # OS files
-.DS_Store
-Thumbs.db
 desktop.ini
 
-# IDEs
-.idea/
-.vscode/
 *.iml
 *.ipr
 *.iws
@@ -60,9 +73,7 @@ temp/
 *.swp
 
 # Python (if the backend is added later)
-__pycache__/
 *.py[cod]
-.venv/
 venv/
 
 # Databases / local state

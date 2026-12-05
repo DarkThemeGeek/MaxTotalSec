@@ -1,7 +1,8 @@
 /**
- * Auth screen: pick a demo user, enter a PIN, then authenticate over
- * Bluetooth (BLE challenge-response). Threat signals are shown locally and
- * passed to the physical layer screen; nothing is published to a bus.
+ * Auth screen: pick a demo user and the door (zone), enter a PIN, then
+ * authenticate over Bluetooth (BLE challenge-response). Every badge tap, OK or
+ * not, is published to the event bus on secsys/physical/{zone}/{reader}, where
+ * the backend stores it and the AI scores it.
  */
 
 import { useState, useCallback, useEffect } from 'react';
@@ -16,14 +17,23 @@ import {
   ScrollView,
   Platform,
 } from 'react-native';
-import { SIMULATED_USERS } from '../config';
-import { bluetoothService } from '../services/bluetoothService';
+import { NETWORK, SIMULATED_USERS, ZONES } from '../config';
+import { bluetoothService, AuthResult } from '../services/bluetoothService';
 import { fingerprint } from '../services/crypto';
+import { publishBadgeTap } from '../services/badgeEvents';
+import { defaultMqttUrl } from '../services/network';
 import { StatusBadge } from '../components/StatusBadge';
 import { UserPicker } from '../components/UserPicker';
-import { BleConnectionState, BleDevice, BleThreat, SimulatedUser } from '../types';
+import { BleConnectionState, BleDevice, BleThreat, SimulatedUser, Zone } from '../types';
 
 const SCAN_TIMEOUT_MS = 8000;
+
+/** Threats that mean "the reader/badge could not prove its identity" -> signature_valid: false. */
+const SIGNATURE_THREATS = ['unknown_device', 'replay_detected'];
+
+function zoneOf(user: SimulatedUser | null): Zone {
+  return ZONES.find((z) => z.id === user?.zone) ?? ZONES[0];
+}
 
 /** Scan until our reader is found (the service filters by GATT service UUID). */
 function findDemoDevice(): Promise<BleDevice | null> {
@@ -58,6 +68,33 @@ export default function AuthScreen({ navigation }: any) {
   const [threats, setThreats] = useState<BleThreat[]>([]);
   const [badgeKey, setBadgeKey] = useState<string | null>(null);
   const [lastMessage, setLastMessage] = useState<string | null>(null);
+  const [zone, setZone] = useState<Zone>(zoneOf(SIMULATED_USERS[0]));
+  const [brokerUrl, setBrokerUrl] = useState(defaultMqttUrl());
+  const [publishStatus, setPublishStatus] = useState<string | null>(null);
+
+  /** Send the badge tap to the event bus. Never blocks login if the broker is down. */
+  const sendBadgeTap = useCallback(
+    async (user: SimulatedUser, result: AuthResult): Promise<string> => {
+      const signatureValid =
+        result.success || !result.threats.some((t) => SIGNATURE_THREATS.includes(t.type));
+      try {
+        const topic = await publishBadgeTap(
+          brokerUrl.trim(),
+          { user, zone, success: result.success, signatureValid,
+            bleReaderId: result.readerId, reason: result.success ? undefined : result.reason },
+          NETWORK.publishTimeoutMs
+        );
+        const text = `Badge tap sent to ${topic}`;
+        setPublishStatus(text);
+        return text;
+      } catch (error: any) {
+        const text = `Badge tap NOT sent: ${error.message}`;
+        setPublishStatus(text);
+        return text;
+      }
+    },
+    [brokerUrl, zone]
+  );
 
   useEffect(() => {
     const unsubscribe = bluetoothService.onStateChange(setBleState);
@@ -77,6 +114,7 @@ export default function AuthScreen({ navigation }: any) {
     setLoading(true);
     setThreats([]);
     setLastMessage(null);
+    setPublishStatus(null);
 
     try {
       // 1. Bluetooth permissions (no-op in simulation).
@@ -103,6 +141,9 @@ export default function AuthScreen({ navigation }: any) {
       setThreats(result.threats);
       setBadgeKey(result.phonePublicKeyHex ?? null);
 
+      // 5. Report the tap (success or failure) to the control room.
+      const published = await sendBadgeTap(selectedUser, result);
+
       if (!result.success) {
         setLastMessage(result.reason ?? 'Authentication rejected');
         Alert.alert(
@@ -118,6 +159,8 @@ export default function AuthScreen({ navigation }: any) {
       }
       navigation.replace('PhysicalLayer', {
         user: selectedUser,
+        zone,
+        published,
         threats: result.threats,
         readerId: result.readerId,
         rssiDbm: foundDevice?.rssi ?? bluetoothService.getConnectedDevice()?.rssi,
@@ -128,7 +171,7 @@ export default function AuthScreen({ navigation }: any) {
     } finally {
       setLoading(false);
     }
-  }, [selectedUser, pin, foundDevice, navigation]);
+  }, [selectedUser, pin, foundDevice, navigation, zone, sendBadgeTap]);
 
   const toggleSimulation = () => {
     const next = !simulationOn;
@@ -154,15 +197,39 @@ export default function AuthScreen({ navigation }: any) {
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <View style={styles.card}>
         <Text style={styles.title}>MaxTotalSec</Text>
-        <Text style={styles.subtitle}>Physical Layer &mdash; Bluetooth Auth</Text>
+        <Text style={styles.subtitle}>{'Physical Layer — Bluetooth Auth'}</Text>
 
         <View style={styles.section}>
           <Text style={styles.label}>User badge</Text>
           <UserPicker
             value={selectedUser?.id ?? ''}
             users={SIMULATED_USERS}
-            onChange={(id) => setSelectedUser(SIMULATED_USERS.find((u) => u.id === id) ?? null)}
+            onChange={(id) => {
+              const user = SIMULATED_USERS.find((u) => u.id === id) ?? null;
+              setSelectedUser(user);
+              setZone(zoneOf(user)); // pre-select the user's usual door
+            }}
           />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Door (zone · reader)</Text>
+          <View style={styles.chipRow}>
+            {ZONES.map((z) => {
+              const active = z.id === zone.id;
+              return (
+                <TouchableOpacity
+                  key={z.id}
+                  style={[styles.chip, active && styles.chipActive]}
+                  onPress={() => setZone(z)}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                    {z.name} · {z.readerId}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
 
         <View style={styles.section}>
@@ -175,6 +242,19 @@ export default function AuthScreen({ navigation }: any) {
             secureTextEntry
             maxLength={8}
             placeholder="1234"
+            placeholderTextColor="#9ca3af"
+          />
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Event bus (laptop Wi-Fi IP, not localhost)</Text>
+          <TextInput
+            style={styles.inputSmall}
+            value={brokerUrl}
+            onChangeText={setBrokerUrl}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="ws://192.168.1.23:9001"
             placeholderTextColor="#9ca3af"
           />
         </View>
@@ -210,6 +290,12 @@ export default function AuthScreen({ navigation }: any) {
 
         {lastMessage && <Text style={styles.failureLine}>{lastMessage}</Text>}
 
+        {publishStatus && (
+          <Text style={publishStatus.includes('NOT') ? styles.failureLine : styles.successLine}>
+            {publishStatus}
+          </Text>
+        )}
+
         {threats.length > 0 && (
           <View style={styles.threatBox}>
             <Text style={styles.threatTitle}>Security signals</Text>
@@ -232,6 +318,10 @@ export default function AuthScreen({ navigation }: any) {
           ) : (
             <Text style={styles.buttonText}>Authenticate via Bluetooth</Text>
           )}
+        </TouchableOpacity>
+
+        <TouchableOpacity onPress={() => navigation.navigate('ControlRoom')}>
+          <Text style={styles.link}>Control room: approvals {'→'}</Text>
         </TouchableOpacity>
 
         <Text style={styles.hint}>
@@ -276,6 +366,29 @@ const styles = StyleSheet.create({
     color: '#0f172a',
     backgroundColor: '#f8fafc',
   },
+  inputSmall: {
+    width: '100%',
+    height: 40,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    fontSize: 13,
+    color: '#0f172a',
+    backgroundColor: '#f8fafc',
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    backgroundColor: '#f1f5f9',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#cbd5e1',
+  },
+  chipActive: { backgroundColor: '#dbeafe', borderColor: '#2563eb' },
+  chipText: { fontSize: 11, fontWeight: '600', color: '#475569' },
+  chipTextActive: { color: '#1d4ed8' },
   bleRow: { width: '100%', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   toggleButton: {
     backgroundColor: '#e2e8f0',
@@ -296,6 +409,7 @@ const styles = StyleSheet.create({
   buttonDisabled: { opacity: 0.55 },
   buttonText: { fontSize: 16, fontWeight: '700', color: '#ffffff' },
   hint: { fontSize: 12, color: '#94a3b8', textAlign: 'center' },
+  link: { fontSize: 13, fontWeight: '700', color: '#2563eb', textAlign: 'center', marginBottom: 12 },
   environment: { fontSize: 11, color: '#64748b', marginBottom: 12, textAlign: 'center' },
   deviceBox: {
     backgroundColor: '#f1f5f9',

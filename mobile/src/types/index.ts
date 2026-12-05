@@ -1,4 +1,4 @@
-/** Shared types for the Bluetooth-only MaxTotalSec mobile app. */
+/** Shared types for the MaxTotalSec mobile app (BLE badge + event bus). */
 
 export type Severity = 'low' | 'medium' | 'high' | 'critical';
 
@@ -35,8 +35,18 @@ export type BleConnectionState =
   | 'disconnected';
 
 export interface SimulatedUser {
+  /** Backend id, e.g. "u-andrei" (sent in events). */
   id: string;
+  /** Display name, e.g. "Andrei" (shown on buttons). */
   name: string;
   role: string;
+  /** Default zone id, e.g. "server_room". */
   zone: string;
+}
+
+/** A door with a badge reader (same ids as the backend's zones table). */
+export interface Zone {
+  id: string;
+  name: string;
+  readerId: string;
 }

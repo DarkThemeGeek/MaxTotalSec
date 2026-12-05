@@ -40,6 +40,13 @@ def test_backend_format():
     assert BACKEND_BADGE["event_type"] == "badge_in" and "zone" not in BACKEND_BADGE["details"]
 
 
+def test_upload_size_renamed():
+    # An upload's size must not look like a download size to the AI.
+    up = normalize({"timestamp": "2026-11-24T08:12:00Z", "event_type": "file_upload",
+                    "details": {"domain": "claude.ai", "size_mb": 40}})
+    assert up["details"]["upload_mb"] == 40 and "size_mb" not in up["details"]
+
+
 def test_old_format_unchanged():
     old = {"timestamp": "2026-11-24T10:00:00Z", "entity": {"type": "user", "id": "u-elena"},
            "event_type": "file_download", "details": {"size_mb": 30, "device": "laptop-u-elena"}}
@@ -50,5 +57,6 @@ def test_old_format_unchanged():
 
 if __name__ == "__main__":
     test_backend_format()
+    test_upload_size_renamed()
     test_old_format_unchanged()
-    print("test_backend_format + test_old_format_unchanged passed")
+    print("test_backend_format + test_upload_size_renamed + test_old_format_unchanged passed")

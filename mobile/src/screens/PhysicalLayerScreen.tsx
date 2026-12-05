@@ -1,14 +1,14 @@
 /**
- * Physical layer screen after Bluetooth authentication.
- * Only local information: authenticated user, BLE status and the security
- * signals detected during the challenge-response. No event bus / MQTT.
+ * Physical layer screen after Bluetooth authentication: authenticated user,
+ * door, BLE status, the security signals detected during the challenge-response,
+ * and whether the badge tap reached the control room (MQTT event bus).
  */
 
 import { useEffect, useState } from 'react';
 import { StyleSheet, View, Text, TouchableOpacity, ScrollView } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { bluetoothService } from '../services/bluetoothService';
-import { BleConnectionState, BleThreat, SimulatedUser } from '../types';
+import { BleConnectionState, BleThreat, SimulatedUser, Zone } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 
 export default function PhysicalLayerScreen() {
@@ -16,6 +16,8 @@ export default function PhysicalLayerScreen() {
   const route = useRoute<any>();
 
   const user: SimulatedUser = route.params?.user;
+  const zone: Zone | undefined = route.params?.zone;
+  const published: string | undefined = route.params?.published;
   const threats: BleThreat[] = route.params?.threats ?? [];
   const readerId: string | undefined = route.params?.readerId;
   const rssiDbm: number | undefined = route.params?.rssiDbm;
@@ -39,6 +41,9 @@ export default function PhysicalLayerScreen() {
 
       <View style={styles.statusBar}>
         <StatusBadge label={readerId ? `BLE ${readerId}` : 'BLE Reader'} state={bleState} />
+        <TouchableOpacity style={styles.logout} onPress={() => navigation.navigate('ControlRoom')}>
+          <Text style={styles.logoutText}>Control room</Text>
+        </TouchableOpacity>
         <TouchableOpacity style={styles.logout} onPress={handleLogout}>
           <Text style={styles.logoutText}>Logout</Text>
         </TouchableOpacity>
@@ -47,7 +52,7 @@ export default function PhysicalLayerScreen() {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Authenticated as {user?.name}</Text>
         <Text style={styles.userMeta}>
-          {user?.role} · {user?.zone}
+          {user?.role} · {user?.id}
         </Text>
 
         <View style={styles.facts}>
@@ -56,6 +61,14 @@ export default function PhysicalLayerScreen() {
             BLE Ed25519 challenge-response · simulation:{' '}
             {bluetoothService.isSimulationMode() ? 'ON' : 'OFF'}
           </Text>
+
+          <Text style={styles.factLabel}>Door</Text>
+          <Text style={styles.factValue}>
+            {zone ? `${zone.name} (${zone.id}) · ${zone.readerId}` : 'Unknown'}
+          </Text>
+
+          <Text style={styles.factLabel}>Control room</Text>
+          <Text style={styles.factValue}>{published ?? 'Not sent'}</Text>
 
           <Text style={styles.factLabel}>Verified reader</Text>
           <Text style={styles.factValue}>{readerId ?? bleDevice?.readerId ?? 'Not verified'}</Text>
@@ -87,7 +100,7 @@ export default function PhysicalLayerScreen() {
           ))
         )}
         <Text style={styles.hint}>
-          These detections are shown locally only. No events are sent to any bus.
+          The badge tap was sent to the control room, where the AI scores it.
         </Text>
       </View>
     </ScrollView>
