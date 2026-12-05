@@ -8,16 +8,14 @@ import json
 import os
 import tempfile
 from contextlib import contextmanager
-from pathlib import Path
 
 from ai import rules
 from ai.explain import explain
 from ai.features import build_baselines, extract_features
 from ai.model import score_many, train
 
-# Keep the test's location memory away from the real models/last_locations.json.
-rules.LOCATIONS_PATH = Path(tempfile.mkdtemp()) / "last_locations.json"
-rules.reload_travel_memory()
+# Keep the test's memories (locations, big downloads) away from the real models/ folder.
+rules.use_memory_dir(tempfile.mkdtemp())
 
 # Alice never works weekends. Sunday 29 Nov, 13:00 Romania time (11:00 UTC), normal download.
 ALICE_SUNDAY = {"timestamp": "2026-11-29T11:00:00Z", "entity": {"type": "user", "id": "u-alice"},

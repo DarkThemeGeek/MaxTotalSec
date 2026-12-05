@@ -6,14 +6,12 @@ Run from the project root (needs data/events.json -> `python3 ai/synthetic.py` f
 
 import json
 import tempfile
-from pathlib import Path
 
 from ai import rules
 from ai.model import get_bundle, score_event, score_many, train
 
-# Keep the test's location memory away from the real models/last_locations.json.
-rules.LOCATIONS_PATH = Path(tempfile.mkdtemp()) / "last_locations.json"
-rules.reload_travel_memory()
+# Keep the test's memories (locations, big downloads) away from the real models/ folder.
+rules.use_memory_dir(tempfile.mkdtemp())
 
 with open("data/events.json") as fh:
     EVENTS = json.load(fh)
