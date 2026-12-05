@@ -2,55 +2,73 @@
 
 Idea: for each feature, ask "what share of NORMAL training events was at least
 this unusual?". The smaller that share, the stronger the reason.
-We show the rarest ones first.
+We show the rarest ones first. Features are personal (compared to the user's
+own baseline), so reasons name the user, e.g. "14x above Elena's average".
 """
 
-from datetime import datetime
-
-from ai.features import extract_features
+from ai.features import ALL_USERS, _parse_time, _user_id, extract_features
 from ai.model import get_bundle
+from ai.rules import is_honeytoken
 
 # A feature counts as "unusual" if fewer than 10% of normal events look like it.
 RARE = 0.10
-# Hours need a lower bar: activity is spread over ~10 work hours, so even a
-# normal hour like 11:00 holds only ~7% of events. Below 5% = unusual hour.
-RARE_HOUR = 0.05
 MAX_REASONS = 3
 
 
-def _percent(share: float) -> str:
-    return "never seen in normal data" if share == 0 else f"only {share:.0%} of normal events"
+def _share_at_least(values: list[float], x: float) -> float:
+    """Share of normal values that are >= x (0.0 = nothing normal was this extreme)."""
+    return sum(v >= x for v in values) / len(values) if values else 0.0
 
 
 def explain(event: dict) -> list[str]:
-    stats = get_bundle()["stats"]
-    f = extract_features(event)
-    ts = datetime.fromisoformat(event["timestamp"].replace("Z", "+00:00"))
+    bundle = get_bundle()
+    stats, baselines = bundle["stats"], bundle["baselines"]
+    f = extract_features(event, baselines)
+    ts = _parse_time(event)
+    details = event.get("details", {})
+
+    user = _user_id(event)
+    known = user in baselines
+    base = baselines.get(user, baselines[ALL_USERS])
+    who = base["display_name"] if known else "users"  # used in texts like "Elena's average"
 
     candidates = []  # (share, text) pairs; smaller share = more unusual
 
-    # 1. Hour of day: how many normal events happened in this same hour?
-    hour_share = stats["hour_counts"].get(f["hour_of_day"], 0) / stats["n_events"]
-    if hour_share < RARE_HOUR:
-        label = "off-hours" if f["is_off_hours"] else "unusual hour"
-        candidates.append((hour_share, f"{label} ({ts:%H:%M}), {_percent(hour_share)} at this hour"))
+    # 1. Hour: how far from this user's usual hours?
+    if f["hour_distance"] > 0:
+        share = _share_at_least(stats["hour_distance"], f["hour_distance"])
+        hours = base["usual_hours"]
+        candidates.append((share, f"unusual hour for {who} ({ts:%H:%M}), {f['hour_distance']}h "
+                                  f"outside their usual {hours[0]:02d}:00-{hours[-1]:02d}:59"))
 
-    # 2. Weekend: how common is weekend activity normally?
-    if f["is_weekend"] and stats["weekend_share"] < RARE:
-        candidates.append((stats["weekend_share"],
-                           f"weekend ({ts:%A}), {_percent(stats['weekend_share'])}"))
+    # 2. Weekend, but only if this user doesn't usually work weekends.
+    if f["unusual_weekend"]:
+        share = _share_at_least(stats["unusual_weekend"], 1)
+        candidates.append((share, f"weekend ({ts:%A}), {who} doesn't usually work weekends"))
 
-    # 3. Download size: how many normal downloads were this big or bigger?
-    sizes = stats["download_sizes"]
-    mb = f["download_mb"]
-    if mb > 0 and sizes:
-        bigger_share = sum(s >= mb for s in sizes) / len(sizes)
-        if bigger_share < RARE:
-            avg = sum(sizes) / len(sizes)
-            candidates.append((bigger_share,
-                               f"download {mb:g} MB, {mb / avg:.0f}x the normal average ({avg:.0f} MB)"))
+    # 3. Download size compared to the user's OWN average.
+    if f["download_ratio"] > 0:
+        normal_ratios = [r for r in stats["download_ratio"] if r > 0]  # downloads only
+        share = _share_at_least(normal_ratios, f["download_ratio"])
+        avg = base["avg_download_mb"]
+        ratio = f["download_ratio"]
+        ratio_txt = f"{ratio:.0f}" if ratio >= 10 else f"{ratio:.1f}"  # "25x" or "1.9x"
+        candidates.append((share, f"download {f['download_mb']:g} MB, {ratio_txt}x "
+                                  f"above {who}'s average ({avg:.0f} MB)"))
 
-    # Rarest first, keep at most 3.
-    candidates.sort(key=lambda c: c[0])
+    # 4. New device / country for this user.
+    if f["new_device"]:
+        candidates.append((_share_at_least(stats["new_device"], 1),
+                           f"new device for {who} ({details['device']})"))
+    if f["new_country"]:
+        candidates.append((_share_at_least(stats["new_country"], 1),
+                           f"new country for {who} ({details['country']})"))
+
+    # 5. Honeytoken: bait file nobody should touch (share 0 = always shown first).
+    if is_honeytoken(event):
+        candidates.append((0.0, f"honeytoken accessed ({details.get('file', 'bait item')})"))
+
+    # Keep only the rare ones, rarest first, at most 3.
+    candidates = sorted(c for c in candidates if c[0] < RARE)
     reasons = [text for _, text in candidates[:MAX_REASONS]]
     return reasons or ["no unusual features, looks like normal activity"]
