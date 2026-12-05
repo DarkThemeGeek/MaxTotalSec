@@ -49,22 +49,42 @@ def train(entities: list[dict], events: list[dict]) -> None:
     #   "low"  = 95th percentile of training scores -> 95% of normal events score 0-30
     #   "high" = 0.80; Isolation Forest scores rarely go above this in practice -> 100
     raw = _raw_anomaly(model, X)
-    _bundle = {"model": model, "low": float(np.percentile(raw, 95)), "high": 0.80}
+    _bundle = {"model": model, "low": float(np.percentile(raw, 95)), "high": 0.80,
+               "stats": _normal_stats(events)}  # used by explain.py
 
     MODEL_PATH.parent.mkdir(exist_ok=True)
     joblib.dump(_bundle, MODEL_PATH)
 
 
-def score_event(event: dict) -> float:
-    """Return a risk score from 0 (normal) to 100 (very anomalous)."""
+def _normal_stats(events: list[dict]) -> dict:
+    """Simple summary of what 'normal' looks like in the training data."""
+    feats = [extract_features(e) for e in events]
+    hour_counts = {}
+    for f in feats:
+        hour_counts[f["hour_of_day"]] = hour_counts.get(f["hour_of_day"], 0) + 1
+    return {
+        "n_events": len(feats),
+        "hour_counts": hour_counts,                              # e.g. {9: 30, 10: 12, ...}
+        "weekend_share": sum(f["is_weekend"] for f in feats) / len(feats),
+        "download_sizes": [f["download_mb"] for f in feats if f["download_mb"] > 0],
+    }
+
+
+def get_bundle() -> dict:
+    """Load the saved model + stats once, then reuse them from memory."""
     global _bundle
     if _bundle is None:
-        _bundle = joblib.load(MODEL_PATH)  # load once, then reuse
+        _bundle = joblib.load(MODEL_PATH)
+    return _bundle
 
-    raw = _raw_anomaly(_bundle["model"], [_to_vector(event)])[0]
+
+def score_event(event: dict) -> float:
+    """Return a risk score from 0 (normal) to 100 (very anomalous)."""
+    bundle = get_bundle()
+    raw = _raw_anomaly(bundle["model"], [_to_vector(event)])[0]
 
     # Typical events get 0-30; rarer ones climb from 30 toward 100.
-    low, high = _bundle["low"], _bundle["high"]
+    low, high = bundle["low"], bundle["high"]
     if raw <= low:
         risk = 30 * raw / low
     else:
@@ -73,8 +93,11 @@ def score_event(event: dict) -> float:
 
 
 def main():
-    """Demo: train on data/events.json, then score 10 normal events and one attack."""
+    """Demo: train on data/events.json, then score + explain 10 normal events and one attack."""
     import json
+
+    # Imported here (not at the top) because explain.py itself imports model.py.
+    from ai.explain import explain
 
     with open("data/events.json") as fh:
         events = json.load(fh)
@@ -82,12 +105,15 @@ def main():
 
     print("Scores of 10 normal events:")
     for e in events[:10]:
-        print(f"  {e['timestamp']}  {e['entity']['id']:7} {e['event_type']:14} -> {score_event(e)}")
+        print(f"  {e['timestamp']}  {e['entity']['id']:7} {e['event_type']:14} "
+              f"-> {score_event(e):5}  | {'; '.join(explain(e))}")
 
     # Hand-made attack: a 2000 MB download at 03:00 on a Sunday.
     attack = {"timestamp": "2026-11-29T03:00:00Z", "event_type": "file_download",
               "details": {"size_mb": 2000}}
     print(f"\nAttack (2000 MB download, Sunday 03:00) -> {score_event(attack)}")
+    for reason in explain(attack):
+        print(f"  - {reason}")
 
 
 # Only runs when executed directly, NOT when the backend imports this file.
