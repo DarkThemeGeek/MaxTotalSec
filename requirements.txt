@@ -1,0 +1,4 @@
+scikit-learn
+numpy
+joblib
+tzdata   # timezone data for Europe/Bucharest (needed on Windows; harmless elsewhere)
