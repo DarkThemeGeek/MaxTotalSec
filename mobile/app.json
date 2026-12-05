@@ -21,6 +21,12 @@
     },
     "android": {
       "package": "com.maxtotalsec.physical"
+    },
+    "web": {
+      "name": "MaxTotalSec",
+      "shortName": "MaxTotalSec",
+      "bundler": "metro",
+      "output": "single"
     }
   }
 }

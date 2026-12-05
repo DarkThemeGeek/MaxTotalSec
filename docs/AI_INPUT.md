@@ -133,6 +133,8 @@ Environment variables, read every time an event is scored (no restart needed).
 | `ANTHROPIC_API_KEY` | not set | Set = `summarize()` asks Claude to write the summary text. Not set = template (offline). Never commit it; use `.env` (ignored by git). |
 | `MTS_IGNORE_WEEKEND` | off | **Demo setting.** `1` = treat every event as a weekday when scoring: `is_weekend` and `unusual_weekend` become 0, so the weekend rule (50) and the "weekend …" reason never appear. Any other value, or not set = normal behaviour. Useful when the live demo happens on a weekend. Hours (e.g. 04:00) are still judged normally. |
 
+| `MTS_IGNORE_HOURS` | off | **Demo setting.** `1` = **live** events (timestamp within 30 minutes of the real current time) get neutral hour features: `hour_distance` and `is_off_hours` become 0, so a badge tap during an evening pitch is not scored as "unusual hour". Events with older timestamps, such as the scenario scripts (04:00 or 23:30 Romania time, hours in the past), are **still** judged on their hour and keep their high scores. Weekends are not affected (see `MTS_IGNORE_WEEKEND`). |
+
 ```bash
 MTS_IGNORE_WEEKEND=1 .venv/bin/python -m ai.model     # macOS / Linux
 set MTS_IGNORE_WEEKEND=1                               # Windows (cmd), then run as usual

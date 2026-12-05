@@ -108,7 +108,11 @@ export function IncidentDetail({ detail, names, role, api, onChanged }: Props) {
             {detail.actions.map((a) => (
               <ActionRow key={a.id} action={a} role={role} busy={busy}
                          onApprove={() => run(a.id, () => api.approve(a.id))}
-                         onReject={() => run(a.id, () => api.reject(a.id))}
+                         onReject={() => {
+                           if (window.confirm(`Reject ${a.type.replace(/_/g, " ")} on ${a.target}?`)) {
+                             run(a.id, () => api.reject(a.id));
+                           }
+                         }}
                          onReverse={() => run(a.id, () => api.reverse(a.id))} />
             ))}
           </ul>

@@ -10,7 +10,7 @@ Two kinds of features:
 """
 
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 # Working hours are 08:00-17:59 ROMANIA time. Anything outside counts as "off hours".
@@ -33,6 +33,28 @@ def ignore_weekend() -> bool:
     (is_weekend = unusual_weekend = 0, so the weekend rule and weekend reason don't fire).
     Default OFF. Read on every call, so it can be switched without restarting."""
     return os.environ.get("MTS_IGNORE_WEEKEND") == "1"
+
+
+# MTS_IGNORE_HOURS only affects LIVE events: timestamp within this many minutes of "now".
+LIVE_WINDOW_MIN = 30
+
+
+def ignore_hours() -> bool:
+    """Demo setting: MTS_IGNORE_HOURS=1 -> LIVE events (timestamp within LIVE_WINDOW_MIN of now)
+    get neutral hour features (no "unusual hour", not off-hours), so a pitch held in the evening
+    doesn't make every live badge tap look suspicious. Scenario events keep their own (night)
+    timestamps in the past and are still scored normally. Default OFF. Read on every call."""
+    return os.environ.get("MTS_IGNORE_HOURS") == "1"
+
+
+def _now() -> datetime:
+    """Current time (UTC). A function, so tests can replace it."""
+    return datetime.now(timezone.utc)
+
+
+def is_live(ts: datetime) -> bool:
+    """True if the event happened in the last/next LIVE_WINDOW_MIN minutes (i.e. right now)."""
+    return abs((_now() - ts).total_seconds()) <= LIVE_WINDOW_MIN * 60
 
 
 def _parse_time(event: dict) -> datetime:
@@ -108,6 +130,10 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
     if ignore_weekend():
         is_weekend = 0                                                # demo setting: every day is a weekday
     download_mb = float(details.get("size_mb", 0))                    # 0 if not a download
+    # Demo setting: a live event (happening now) is never judged on its hour.
+    neutral_hour = ignore_hours() and is_live(ts)
+    if neutral_hour:
+        is_off_hours = 0
 
     features = {
         "hour_of_day": hour,
@@ -130,7 +156,7 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
     base = baselines.get(_user_id(event), baselines[ALL_USERS])
     avg = base["avg_download_mb"] or baselines[ALL_USERS]["avg_download_mb"] or 1.0
 
-    features["hour_distance"] = _hour_distance(hour, base["usual_hours"])
+    features["hour_distance"] = 0 if neutral_hour else _hour_distance(hour, base["usual_hours"])
     # 1 = weekend activity by someone who doesn't usually work weekends.
     features["unusual_weekend"] = 1 if is_weekend and not base["works_weekends"] else 0
     # e.g. 800 MB / 30 MB average = 26.7 ("26.7x more than usual"); 0 if not a download.

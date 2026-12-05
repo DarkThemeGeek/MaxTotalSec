@@ -7,6 +7,7 @@
  *   ControlRoom   -> responder login, pending approvals, incident detail, approve/reject
  */
 
+import './src/services/webAlert'; // browser only: make Alert.alert show real dialogs
 import { NavigationContainer } from '@react-navigation/native';
 import { CardStyleInterpolators, createStackNavigator } from '@react-navigation/stack';
 import { StatusBar } from 'expo-status-bar';

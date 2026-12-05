@@ -1,146 +1,139 @@
-# Demo check – MaxTotalSec (5 Dec 2026, updated)
+# Demo check – MaxTotalSec (5 Dec 2026, rehearsal at 19:02 Romania time)
 
-End-to-end check of the whole app on `main`, after merging `origin/backend` into `main`
-(the merge is staged, **not committed yet**) and fixing the open problems.
-All results below come from a real run on a Mac (Apple Silicon, Docker Desktop), started from the repository root.
+Full rehearsal on `main`: everything started from the repository root with Docker. The steps:
+1. **Reset**, then one **live phone badge tap**.
+2. The **3 scenarios from the console buttons**.
+3. **Approvals** from the console and from the phone app.
+
+The run used the same requests the console and phone send. The phone app's own code sent them, to the laptop's Wi-Fi IP.
 
 ## 1. Component status
 
 | Component | Folder | Status | Owner | Still missing / notes |
 |---|---|---|---|---|
-| Behavioral AI | `ai/` | **works**: 8/8 test files pass, all scenarios scored correctly | B (AI) | – |
-| Shadow-AI reason | `ai/rules.py`, `ai/summarize.py` | **works**: the reason names the site ("uploaded files to chatgpt.com"); always shown in the summary | B | – |
-| Ingestion worker | `backend/worker/` | **works**: normalize, score, correlate, propose actions | D | – |
+| Behavioral AI | `ai/` | **works**: 8/8 test files pass | B (AI) | – |
+| Shadow-AI reason | `ai/` | **works**: "uploaded files to chatgpt.com" always in the summary | B | – |
+| Demo setting `MTS_IGNORE_HOURS` | `ai/features.py`, `docker-compose.yml` | **works**, ON for the worker: a live tap at 19:02 scored **22** (was ~54 "unusual hour"); scenario night events still 58–100 | B | Default off in code; on in compose for the evening pitch |
+| Ingestion worker | `backend/worker/` | **works** | D | – |
+| Proposed actions | `backend/app/services/actions.py` | **fixed**: per incident type (see below); private IPs (incl. Docker 172.x) are never proposed for blocking | D | – |
+| Approvals (console) | `console/` | **works**: approve → executed, reject → rejected; Reject now asks for confirmation | D | – |
+| Approvals (phone) | `mobile/` Control room | **works**: approve → executed; double decision refused; Reject asks for confirmation | C | Push notifications not done (list refreshes every 10 s) |
 | API (FastAPI) | `backend/app/` | **works**: http://localhost:8000/docs | D | `GET /entities/{type}/{id}/baseline` (priority 2) |
-| PostgreSQL | `db/init.sql` | **works**: 20 users `u-<name>`, 4 zones | D | – |
-| MQTT (Mosquitto) | `mosquitto/` | **works**: 1883 + WebSockets 9001, reachable on the laptop's Wi-Fi IP | D | – |
-| Console (React) | `console/` | **works**: http://localhost:3000 | D | – |
-| Scenario scripts | `simulator/` | **works**: impossible_travel, insider, honeypot_scan | D | – |
-| Phone app: users and zones | `mobile/src/config.ts` | **fixed**: `u-alice`…`u-vlad`; zones office_a/server_room/office_b/lab with reader_01…04 | C | – |
-| Phone app: badge tap → MQTT | `mobile/src/services/` | **works**: verified with the app's own code; the event lands as `u-andrei`, `entity_type=user`, AI score 54 | C | Not yet tried on a real phone (no Node/phone during this check) |
-| Phone app: control room | `mobile/src/screens/ControlRoomScreen.tsx` | **works**: login, pending approvals, incident (score, AI summary, timeline, reasons), approve/reject, all tested against the real API | C | Push notifications (`expo-notifications` + Expo project id) |
-| Phone app: `&ldquo;` text | `mobile/` | **gone**: already removed in commit c1d7bea; the last entity (`&mdash;`) was replaced | C | – |
-| Real honeypot | `honeypot/server.py` | **works**: fake SSH :2222 + fake admin page :8080 → incident + block_ip | A | The attacker IP shows as `192.168.65.1` (Docker Desktop hides the real IP) |
-| BLE gateway | – | simulated inside the phone app (Expo Go) | C | Real BLE needs a development build (`mobile/README.md`) |
-| Automated backend tests | – | none (the end-to-end check in `backend/CLAUDE.md` passes) | D | optional |
-| Git | – | `origin/backend` merged into `main`, **staged but not committed**; the phone app and honeypot changes are not staged yet | everyone | `git add -A && git commit`, then push / PR |
+| PostgreSQL, MQTT | `db/`, `mosquitto/` | **works** | D | – |
+| Console (React) | `console/` | **works**: http://localhost:3000, "Awaiting approval" = 6 after the 3 scenarios | D | – |
+| Scenario scripts | `simulator/` | **works**: insider now starts with a late badge-in → **PHYSICAL + DIGITAL** | D | – |
+| Phone app (badge tap → MQTT) | `mobile/` | **works**: tap lands as `u-andrei`, `entity_type=user`, scored by the AI | C | Not yet tried on a physical phone during this check |
+| Phone app as a web app | `mobile/Dockerfile`, `mobile/nginx.conf`, `./start-mobile-docker.sh` | **works on the laptop**: production build served on :8090. Page, `/api` login and a `/mqtt` badge tap all verified through port 8090. **No Expo Go, nothing to install on the phone** | C | Not yet opened on a physical phone: the campus Wi-Fi (10.151.x) likely blocks phone → laptop. Use a hotspot or `./start-tunnel.sh` |
+| Public link (backup) | `tunnel` service (profile), `./start-tunnel.sh` | ready, **off by default**, not started during this check | C / D | While running, anyone with the link can use the phone app; stop with `docker compose stop tunnel` |
+| Real honeypot | `honeypot/` | **works**: fake SSH :2222, fake admin page :8080 | A | Attacker IP shows as `192.168.65.1` (Docker Desktop hides the real source address) |
 
-### Merge notes (`origin/backend` → `main`)
-- **27 backend commits** were merged.
-- **Conflicts (12):**
-  - `ai/*`, `tests/*`, `docs/AI_INPUT.md` and `backend/requirements.txt`: took the backend versions (the newer AI).
-  - `CLAUDE.md`: took backend's (main's plus the Git rules section).
-  - `.gitignore`: backend's, plus main's Expo/Node lines appended at the end.
-  - `README.md`: backend's, plus a "Phone app" section.
-- **Kept from main:** `mobile/`, `start-all.*` / `stop-all.*`, and the legacy `backend/physical_event_consumer.py` and `backend/README.md` (unused, safe to delete later).
+### Why "Awaiting approval" showed 0 before
+The worker **was** proposing actions. At 16:43 the phone's Control room rejected all 5 of them within 2 seconds:
+- The API log shows a login as `responder`, then 5 × `reject`, each followed by the screen's own list refresh.
+- After each decision the list refreshes and the next action moves under your finger, so fast taps reject several actions.
+- **Fix:** Reject now needs a confirmation, on the phone and in the console. Approve stays one tap.
 
-## 2. End-to-end results (`MTS_IGNORE_WEEKEND=1`, 2026-12-05)
-
-**Phone badge tap:** published with the app's own code to `secsys/physical/server_room/reader_02`.
-
-| Column in `events` | Value |
+### Proposed actions per incident (all `pending_approval`, a person decides)
+| Incident | Proposed |
 |---|---|
-| `entity_type` / `entity_id` | `user` / `u-andrei` |
-| `source_id` | `reader_02` |
-| `event_type` | `badge_in` |
-| Location (added by the backend) | Cluj-Napoca |
-| `risk_score` | **54** |
-| Reason | "unusual hour for Andrei (18:16)" |
+| Impossible travel | `revoke_session` ("revoke the VPN session and verify with the user"), `disable_badge` (physical layer), `block_ip` (external IP) |
+| Insider / honeytoken / shadow AI | `revoke_session` + `disable_badge` (also when there is no badge event) |
+| Honeypot / outside attacker | `block_ip` |
 
-**Scenario 1 – Impossible travel:**
-- **Scores:** badge 58 → VPN 85 ("impossible travel 10,512 km in 5 min", new country, new device).
-- **Incident:** layers physical + digital.
-- **Proposed:** revoke_session, disable_badge, block_ip.
-- **Summary:** "revoke Andrei's active VPN session and force a password and MFA reset…"
+## 2. Rehearsal results
 
-**Scenario 2 – Insider + shadow AI:**
-- **Scores:** login 58 → download 100 (28×) → upload **75 (shadow AI)** → honeytoken 100.
-- **Summary, "Why it is suspicious":** "honeytoken accessed…; unusual hour…; **shadow AI: uploaded files to chatgpt.com 12 min after downloading 800 MB (28x user's average)**".
-- **Summary, next step:** "…start an insider-threat review and **block uploads to AI websites for Elena** and review what was uploaded."
+**Live phone tap (19:02 Romania time):** Andrei → Server Room, published by the app's code to `ws://10.151.40.110:9001`.
+- **Stored as:** `user u-andrei`, `reader_02`.
+- **Risk:** **22**, "no unusual features, looks like normal activity". No incident, as expected.
 
-**Scenario 3 – Honeypot scan (simulated):**
-- **Scores:** 80 → 95 (3 actions in 2 min, `cat /srv/app/.env`) → honeytoken 100.
-- **Summary:** "block the IP 185.220.101.7 at the firewall and check whether it touched any real system and rotate the exposed secret". No insider advice.
+**Scenario 1 – Impossible travel (console button):**
+- **Events and scores:**
+  - badge_in Server Room, 04:00: **58** (unusual hour)
+  - vpn_login São Paulo, 04:05: **85** (impossible travel 10,512 km in 5 min, new country, new device)
+- **Incident:** risk 85, **PHYSICAL + DIGITAL**.
+- **Proposed:** revoke_session, disable_badge, block_ip 200.147.67.142.
+- **AI summary:** "…Suggested next step: revoke Andrei's active VPN session and force a password and MFA reset…"
+- **Approval in the console:** revoke_session → **executed**; block_ip → **rejected** (after the confirmation).
 
-**Live honeypot:** `nc localhost 2222`, log in as admin/admin, then `ls`, `cat .env`, `whoami`; plus `curl` on `/admin` and `/.env`.
-- **Scores:** connect 80, login 80, each command **95**.
-- **Incident:** "Attacker active on honeypot" with `block_ip` pending approval.
-- **A real `ssh` client:** logged as a connect and disconnected.
+**Scenario 2 – Insider + shadow AI (console button):**
+- **Events and scores:**
+  - badge_in Office B, 23:27: **58**
+  - vpn_login, 23:30: **58**
+  - download of 800 MB, 28×: **100**
+  - upload to chatgpt.com: **75** (shadow AI)
+  - honeytoken: **100**
+- **Incident:** risk 100, **PHYSICAL + DIGITAL**.
+- **Proposed:** revoke_session, disable_badge.
+- **AI summary:** "…honeytoken accessed…; **shadow AI: uploaded files to chatgpt.com 12 min after downloading 800 MB** … Suggested next step: …start an insider-threat review and **block uploads to AI websites for Elena**…"
+- **Approval:** left pending, so you can approve it live.
 
-**Phone control room** (the app's `api.ts` against the real API): login as responder → 5 pending actions → open incident → AI summary → **approve block_ip → executed**. Rejecting an already-decided action is refused correctly.
+**Scenario 3 – Honeypot scan (console button):**
+- **Events and scores:**
+  - connect: **80**
+  - auth attempts: 80 → **95** (3 actions in 2 min)
+  - `cat /srv/app/.env`: **95**
+  - http `/admin`: **95**
+  - fake AWS key used: **100**
+- **Incident:** risk 100, device 185.220.101.7.
+- **Proposed:** block_ip.
+- **AI summary:** "…block the IP 185.220.101.7 at the firewall and check whether it touched any real system and rotate the exposed secret."
+- **Approval from the phone app's code:** approve → **executed**. A second decision is refused ("action is executed, not pending_approval").
 
-**Console and API:** http://localhost:3000 → 200, http://localhost:8000/docs → 200, and login through the console's proxy works.
+**Tests:** 8/8 AI test files pass. The phone app passes the TypeScript type check.
 
-**Normal traffic:** 98% of 2,757 normal events score under 50.
+> **Always click Reset before running a scenario again.** The AI remembers recent locations and downloads; Reset clears that memory.
 
-> **Important:** the AI remembers recent locations and downloads. Re-running a scenario **without Reset** gives wrong
-> scores; for example, Andrei's badge-in scores 85, "São Paulo → Cluj", from the previous run. **Always click Reset first.**
-> Reset clears the AI's short-term memory (worker log: "Demo reset: AI short-term memories cleared"); this was verified.
+## 3. Demo script (~2 minutes of the 5-minute pitch, after 18:30)
 
-## 3. Demo script (~2 minutes of the 5-minute pitch)
-
-**Before the pitch (10 minutes earlier, not on stage):**
+**Before the pitch (10 minutes earlier):**
 ```bash
-cp .env.example .env              # once; leave ANTHROPIC_API_KEY empty = offline, predictable summaries
-./start-mobile-docker.sh          # starts everything + the phone app server in Docker, prints the QR code
-                                  # wait until: docker compose logs worker | grep "AI ready"
-                                  # scan the QR code with Expo Go (phone on the same Wi-Fi as the laptop)
+./start-mobile-docker.sh          # everything in Docker, prints a QR code for http://<laptop IP>:8090
 ```
-1. Open http://localhost:3000 and log in as **admin / admin123**, then click **Reset**.
-2. On the phone:
-   - Check that the "Event bus" field shows `ws://<laptop IP>:9001`.
-   - Open **Control room** and log in as responder.
-3. Start a screen recording (the fallback).
-
-**On stage** (in the pitch order: physical → digital → AI):
+1. Scan the QR code with the **phone camera**. The app opens in the browser; nothing to install.
+   - If it doesn't load, the Wi-Fi blocks phone → laptop. Put the laptop on the phone's hotspot and run the script again.
+   - Or run `./start-tunnel.sh` for a public https link, and stop it after the demo with `docker compose stop tunnel`.
+2. Open http://localhost:3000 and log in as **admin / admin123**, then click **Reset**.
+3. On the phone, open **Control room** and log in as responder.
+4. Start a screen recording (the fallback).
 
 | Time | Do | Say (short) |
 |---|---|---|
 | 0:00–0:15 | Show the empty console | "One control room for three layers: badges, network and our AI." |
-| 0:15–0:35 | **Phone:** pick **Andrei**, door **Server Room**, PIN, tap **Authenticate**. The badge event appears live in the console. | "Physical layer: Andrei badges into the server room with a cryptographic BLE badge. The AI scores it right away." |
-| 0:35–1:00 | Console: **Run scenario → impossible_travel**. Open the incident and click **Summarize**. | "Five minutes later, 'Andrei' logs in from São Paulo: 126,000 km/h. **Physical + digital in one incident.**" |
-| 1:00–1:30 | **Run scenario → insider**. Open the incident. | "Elena, 23:30: 800 MB download, 28× her normal, **then uploads it to ChatGPT**: shadow AI, company data leaving through an AI tool. Then she opens our bait file: 100." |
-| 1:30–1:50 | Terminal: `nc localhost 2222`, log in as admin/admin, `cat .env`. The incident appears. | "And outsiders? A real decoy server. The attacker gets in, steals a fake key, and we watch every command. Their text is treated as data, so a prompt injection can't fool our AI." |
-| 1:50–2:00 | **Phone → Control room → Approve block_ip** | "Detect, deceive, block, with a human approving on their phone. Every decision is logged for NIS2 / DORA." |
-
-If the phone or Wi-Fi fails, use the console buttons only: **Run scenario → honeypot_scan** instead of `nc`, and **Approve** in the console.
+| 0:15–0:30 | **Phone:** Andrei → Server Room → PIN → **Authenticate**. The tap appears in the console, scored low. | "Physical layer: a cryptographic BLE badge. A normal tap scores low: the AI knows Andrei's habits." |
+| 0:30–0:55 | Console: **Run scenario → impossible_travel**. Open the incident and click **Summarize**. | "Now 'Andrei' logs in from São Paulo five minutes after badging in at 04:00. 126,000 km/h. **Physical + digital in one incident.**" |
+| 0:55–1:25 | **Run scenario → insider**. Open the incident. | "Elena badges into the empty office at 23:27, downloads 800 MB, 28× her normal, **uploads it to ChatGPT**: shadow AI. Then she opens our bait file: 100." |
+| 1:25–1:45 | Terminal: `nc localhost 2222`, log in as admin/admin, `cat .env` (or **Run scenario → honeypot_scan**) | "Outsiders hit our decoy server. We watch every command; their text is treated as data, so prompt injection can't fool the AI." |
+| 1:45–2:00 | **Phone → Control room → Approve** block_ip / disable_badge | "Detect, deceive, block, with a human approving on their phone. Every decision is logged for NIS2 / DORA." |
 
 ## 4. Architecture in plain words (for the pitch)
 
-> Badge readers (our phone app), our decoy servers (honeypots) and the company network all send small messages
-> ("Andrei badged in", "someone typed a command on the decoy server") to one message bus, **MQTT**.
-> A **worker** turns every message into the same format and asks our **behavioral AI**: "is this normal for this
-> person?" The AI knows each employee's habits (hours, devices, countries, download sizes) and adds hard rules for
-> things that are always bad: someone in two countries at once, a fake file being opened, company data uploaded to an AI
-> website. It returns a score from 0 to 100 with the reasons in plain words. Events from the same person or IP within
-> 15 minutes become one **incident**, stored in **PostgreSQL** and pushed live to the **console**. The system only
-> **proposes** actions (block IP, revoke session, disable badge); a person approves them in the console or on the phone,
-> and everything is logged.
+> Badge readers (our phone app), decoy servers (honeypots) and the company network send small messages to one message
+> bus, **MQTT**. A **worker** puts every message in the same format and asks our **behavioral AI**: "is this normal for
+> this person?" The AI knows each employee's habits (hours, devices, countries, download sizes) and adds hard rules for
+> things that are always bad: someone in two countries at once, a bait file opened, company data uploaded to an AI website.
+> It gives a score from 0 to 100 with the reasons in plain words. Events from the same person or IP within 15 minutes
+> become one **incident** in **PostgreSQL**, shown live in the **console**. The system only **proposes** actions (block
+> IP, revoke session, disable badge); a person approves them in the console or on the phone, and everything is logged.
 
 ```
-phone (BLE badge) ─┐
-honeypot (2222/8080)┼─► MQTT ─► worker ─► AI score + reasons ─► PostgreSQL ─► API ─► console / phone
-network events     ─┘                                                         └─► human approves actions
+phone (BLE badge)   ─┐
+honeypot (2222/8080) ┼─► MQTT ─► worker ─► AI score + reasons ─► PostgreSQL ─► API ─► console / phone
+network events      ─┘                                                          └─► human approves actions
 ```
 
 ## 5. Fallback plan if something fails live
 
-1. **Pre-recorded run:** record the full 2-minute demo beforehand (macOS: Cmd+Shift+5). If anything hangs more than 10 s, play it.
-2. **Phone can't reach the laptop:** (campus Wi-Fi often blocks device-to-device traffic)
-   - Switch both devices to a phone hotspot and type the new laptop IP in the "Event bus" field.
-   - Or skip the phone and use the console buttons only.
-3. **Console is down:** run the scenario scripts in the terminal and show `docker compose logs worker --tail 30`.
+1. **Pre-recorded run:** if anything hangs for more than 10 s, play the recording.
+2. **Phone can't reach the laptop:**
+   - Switch the laptop to the phone's hotspot and run `./start-mobile-docker.sh` again (the new IP goes into the QR code).
+   - Or run `./start-tunnel.sh` (public https link on any network; stop it with `docker compose stop tunnel`).
+   - Or skip the phone and use the console buttons, approving in the console.
+3. **Console is down:** run the scenarios in the terminal and show the worker log.
    ```bash
-   docker compose run --rm worker python -m simulator.impossible_travel
    docker compose run --rm worker python -m simulator.insider
-   docker compose run --rm worker python -m simulator.honeypot_scan
+   docker compose logs worker --tail 30
    ```
-4. **Docker doesn't work at all:** show the AI on its own:
-   ```bash
-   .venv/bin/python -m ai.model
-   .venv/bin/python -m tests.test_summarize
-   ```
+4. **Docker doesn't work at all:** `.venv/bin/python -m ai.model` shows the AI on its own.
 5. **No internet:** everything runs locally. Keep `ANTHROPIC_API_KEY` empty, so summaries use the offline template.
-6. **Build at least once on the demo laptop beforehand,** and keep ≥ 10 GB free. A full disk corrupted Docker's images during this check.
-7. **Wrong scores after a rehearsal:** click **Reset** (it clears the AI's short-term memory).
-8. **Last resort:** keep screenshots of the three incidents and of http://localhost:8000/docs in the slides.
+6. **Wrong scores after a rehearsal:** click **Reset**.
+7. **Keep ≥ 10 GB disk free.** A full disk corrupted Docker's images earlier today.

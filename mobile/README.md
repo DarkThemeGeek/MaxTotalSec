@@ -7,24 +7,28 @@ the control room** (MQTT over WebSockets), where the backend stores it and the
 behavioral AI scores it. A **Control room** screen lets a responder approve or
 reject the proposed actions.
 
-## Run it with Docker (no Node.js needed)
+## Run it as a web app (the demo way: nothing to install on the phone)
 
 From the repository root:
 
 ```bash
-./start-mobile-docker.sh
+./start-mobile-docker.sh     # prints a QR code for http://<laptop IP>:8090
 ```
 
-- **What the script does:**
-  - Finds the laptop's Wi-Fi IP and starts the backend.
-  - Builds and starts the `mobile` container (`mobile/Dockerfile`, profile `mobile` in `docker-compose.yml`).
-  - Prints the QR code.
-- **On the phone:** scan the QR code with Expo Go, or enter `exp://<laptop IP>:8083` in Expo Go.
-- **Addresses:** the container passes the IP to Expo, so the QR code and the event bus/API addresses all point to the laptop.
-- **Live reload:** code edits in `mobile/` reload automatically.
-- **Logs:** `docker compose logs -f mobile`. **Stop:** `docker compose stop mobile`.
+- **Open it:** scan the QR code with the phone camera, or type the address in any browser (Android or iPhone).
+- **How it's built:** `mobile/Dockerfile` builds the app with `npx expo export --platform web`, and nginx serves it (`mobile/nginx.conf`, port 8090).
+- **Addresses:** nginx forwards `/api/` to the API and `/mqtt` to Mosquitto's WebSocket port. The app uses the **same address as the page**, so nothing is hard-coded and nothing needs configuring (`src/services/network.ts`). Over https it uses `wss://` automatically.
+- **Bluetooth:** in the browser it is always simulated (virtual reader, same Ed25519 protocol).
+- **After a code change:** `docker compose up -d --build mobile`.
 
-## Run it (Expo Go, with Node.js on the laptop)
+**The phone can't open the page?** The Wi-Fi probably blocks phone-to-laptop traffic.
+- **Phone hotspot (preferred):** use a phone hotspot and run the script again.
+- **Public link (backup):** run `./start-tunnel.sh`. While the link is up, anyone who has it can use the phone app; stop it with `docker compose stop tunnel`.
+
+## Run it natively (developers only: Expo Go, Node.js on the laptop)
+
+> The Expo Go app in the stores only supports the newest Expo SDK; this app uses SDK 51, so
+> the store version of Expo Go may refuse it. Use the web app for the demo.
 
 Start the backend first (from the repository root): `docker compose up -d --build`.
 

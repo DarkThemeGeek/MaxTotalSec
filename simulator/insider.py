@@ -1,6 +1,7 @@
 """Demo scenario 1: insider data leak + shadow AI + honeytoken.
 
-Elena (finance) logs in late from home, downloads 800 MB (far above her average),
+Elena (finance) badges into the empty office late at night (physical), logs in,
+downloads 800 MB (far above her average),
 uploads it to chatgpt.com 12 minutes later (shadow AI), then opens a bait file
 (honeytoken) on the decoy share. Each step raises the same incident.
 
@@ -23,8 +24,15 @@ def _event(ts: str, layer: str, source: str, event_type: str, details: dict) -> 
 
 def build(date: str) -> list[tuple[str, dict]]:
     laptop = "laptop-u-elena"
+    # 21:27 UTC: within the 15-min correlation window of the 21:40 download, so it joins the incident.
+    badge = {"id": str(uuid.uuid4()), "timestamp": f"{date}T21:27:00Z", "source_layer": "physical",
+             "source_id": "reader_03", "entity": {"type": "user", "id": "u-elena"}, "event_type": "badge_in",
+             "severity": 0, "details": {"method": "ble", "success": True, "reader_id": "reader_03",
+                                        "zone_id": "office_b", "signature_valid": True}}
     return [
-        # 23:30 Romania time: VPN login from home, her usual laptop
+        # 23:27 Romania time: Elena badges into the empty office (physical layer)
+        ("secsys/physical/office_b/reader_03", badge),
+        # 23:30: logs in to the VPN, her usual laptop
         ("secsys/digital/vpn_gateway", _event(f"{date}T21:30:00Z", "digital", "vpn_gateway", "vpn_login", {
             "success": True, "ip": "10.0.0.15", "city": "Cluj-Napoca", "country": "RO",
             "lat": 46.7712, "lon": 23.6236, "device_id": laptop})),

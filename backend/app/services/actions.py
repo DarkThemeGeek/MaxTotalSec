@@ -127,17 +127,56 @@ def _propose_for_source(conn, incident: dict) -> list[dict]:
                                 requested_by="system")]
 
 
+def _is_public_ip(value: str) -> bool:
+    """True for internet addresses; False for private/internal ones (10.x, 172.16-31.x, 192.168.x, ...)."""
+    import ipaddress
+    try:
+        return ipaddress.ip_address(value).is_global
+    except ValueError:
+        return False
+
+
+def _incident_signals(conn, incident: dict) -> dict:
+    """What happened in this incident, from its linked events (event types + AI reasons)."""
+    timeline = events.for_incident(conn, incident["id"])
+    reasons = [str(r).lower() for e in timeline for r in (e.get("reasons") or [])]
+    return {
+        "travel": any(r.startswith("impossible travel") for r in reasons),
+        # Insider data leak: bait file opened, data sent to an AI site, or a bulk download.
+        "insider": any(e["event_type"] == "honeytoken_access" for e in timeline)
+                   or any(r.startswith(("shadow ai", "honeytoken", "download")) for r in reasons),
+    }
+
+
 def propose_for_incident(conn, incident: dict) -> list[dict]:
-    """System-proposed responses for an incident. Always pending: a human approves them."""
+    """System-proposed responses for an incident. Always pending: a human approves them.
+
+    - impossible travel      -> revoke_session (VPN), + disable_badge if physical, + block_ip if external
+    - insider / honeytoken   -> revoke_session + disable_badge
+    - device / honeypot      -> block_ip (see _propose_for_source)
+    """
     if incident["entity_type"] != "user":
         return _propose_for_source(conn, incident)
     user = incident["entity_id"]
-    proposals = [("revoke_session", user, "Suspicious activity: end the user's active sessions")]
-    if "physical" in (incident.get("layers") or []) and badges.is_active_for_user(conn, user):
-        proposals.append(("disable_badge", user, "Physical layer involved: disable the user's badge"))
+    signals = _incident_signals(conn, incident)
+
+    if signals["travel"]:
+        revoke_reason = "Impossible travel: revoke the VPN session and verify with the user"
+    elif signals["insider"]:
+        revoke_reason = "Possible insider data leak: end the user's active sessions"
+    else:
+        revoke_reason = "Suspicious activity: end the user's active sessions"
+    proposals = [("revoke_session", user, revoke_reason)]
+
+    if badges.is_active_for_user(conn, user):
+        if "physical" in (incident.get("layers") or []):
+            proposals.append(("disable_badge", user, "Physical layer involved: disable the user's badge"))
+        elif signals["insider"]:
+            proposals.append(("disable_badge", user, "Possible insider data leak: disable the badge until reviewed"))
+
     since = incident["last_event_at"] - timedelta(minutes=settings.incident_window_min)
     ip = events.latest_ip_for_entity(conn, "user", user, since)
-    if ip and not ip.startswith(("10.", "192.168.", "172.16.")):
+    if ip and _is_public_ip(ip):
         proposals.append(("block_ip", ip, "External IP seen in this incident"))
 
     created = []

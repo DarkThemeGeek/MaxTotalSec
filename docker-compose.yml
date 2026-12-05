@@ -33,6 +33,7 @@ services:
     env_file: .env
     environment:
       MTS_IGNORE_WEEKEND: "1"
+      MTS_IGNORE_HOURS: "1"     # pitch is after 18:30: live badge taps are not "unusual hour"
     depends_on:
       postgres:
         condition: service_healthy
@@ -74,25 +75,29 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # Phone app dev server (Expo) for Expo Go. Not started by default (profile "mobile").
-  # Start with ./start-mobile-docker.sh, which sets MTS_HOST_IP to the laptop's Wi-Fi IP.
+  # Phone app as a web app: open http://<laptop IP>:8090 in any phone browser (nothing to install).
+  # nginx serves the built app and forwards /api -> api and /mqtt -> mosquitto (WebSockets).
   mobile:
-    profiles: ["mobile"]
     build: ./mobile
     container_name: mts-mobile
-    environment:
-      REACT_NATIVE_PACKAGER_HOSTNAME: ${MTS_HOST_IP:-}   # address in the QR code
-      EXPO_PUBLIC_MQTT_URL: ${MTS_HOST_IP:+ws://${MTS_HOST_IP}:9001}
-      EXPO_PUBLIC_API_URL: ${MTS_HOST_IP:+http://${MTS_HOST_IP}:8000/api/v1}
     ports:
-      - "8083:8083"
-    volumes:
-      - ./mobile:/app            # live reload when you edit the code
-      - /app/node_modules        # keep the image's node_modules (not the laptop's)
-    tty: true                    # lets Expo draw the QR code in the logs
+      - "8090:80"
     depends_on:
       - mosquitto
       - api
+    restart: unless-stopped
+
+  # OPTIONAL public https link to the phone web app (only when the Wi-Fi blocks phone -> laptop).
+  # Not started by default. Start: ./start-tunnel.sh   Stop: docker compose stop tunnel
+  # While it runs, ANYONE with the link can open the phone app, log in with the demo passwords and
+  # publish events. Only the phone app (and its /api, /mqtt) is exposed, not the console.
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:2024.12.2
+    container_name: mts-tunnel
+    command: tunnel --no-autoupdate --url http://mobile:80
+    depends_on:
+      - mobile
 
   # The control-room dashboard: http://localhost:3000 (nginx proxies /api to the api service)
   console:

@@ -37,8 +37,9 @@ docker compose logs worker --tail 30
 1. **Credential theft / impossible travel**: Andrei badges into the Cluj server room at 04:00 (amber),
    "Andrei" logs in via VPN from São Paulo 5 minutes later (red). One incident, two layers.
    Proposed: revoke session, disable badge, block IP.
-2. **Insider + shadow AI**: Elena logs in at 23:30, downloads 800 MB (28× her average), uploads it to
-   chatgpt.com, then opens a honeytoken file. One incident that escalates at every step.
+2. **Insider + shadow AI**: Elena badges into the empty office at 23:27, logs in at 23:30, downloads 800 MB
+   (28× her average), uploads it to chatgpt.com, then opens a honeytoken file. One incident (physical + digital)
+   that escalates at every step. Proposed: revoke session, disable badge.
 3. **Honeypot scan**: an unknown IP probes the decoy SSH/admin page, reads a decoy `.env` and tries the fake
    AWS key inside it. Incident on the IP, block at the firewall proposed.
 
@@ -117,19 +118,27 @@ Public API: `train`, `score_event`, `analyze_event`, `explain`, `summarize`. See
 
 ## Phone app (`mobile/`)
 
-Expo app for the physical layer: pick a demo user, enter a PIN, and run an Ed25519
-challenge-response with a badge reader. Needs the **Expo Go** app on the phone.
+The physical layer: pick a demo user and a door, enter a PIN, and run an Ed25519 challenge-response
+with a (simulated) badge reader. It runs as a **web app in the phone's browser**: there's **nothing to
+install** on the phone (no Expo Go), Android or iPhone.
 
-**With Docker (no Node.js needed):**
 ```bash
-./start-mobile-docker.sh      # finds the laptop's Wi-Fi IP, starts everything + Expo, shows the QR code
-./start-mobile-docker.sh 192.168.1.23   # or give the IP yourself
-docker compose logs -f mobile # QR code / app logs again
-docker compose stop mobile    # stop the phone app server
+./start-mobile-docker.sh                 # starts everything, prints a QR code for http://<laptop IP>:8090
+./start-mobile-docker.sh 192.168.1.23    # or give the laptop IP yourself
 ```
-Scan the QR code with Expo Go (or type `exp://<laptop IP>:8083` in Expo Go). If the Wi-Fi IP changes, run the script again.
 
-**Without Docker** (needs Node.js 18+):
+- **Open it:** scan the QR code with the phone camera, or type `http://<laptop IP>:8090` in the browser.
+- **How it's served:** `docker compose up` builds the app (`expo export --platform web`) and serves it with nginx (`mobile/`, port 8090).
+- **One address for everything:** nginx forwards `/api` to the API and `/mqtt` to the event bus, so the phone needs nothing else.
+- **On the phone, Bluetooth is simulated:** browsers can't run the BLE handshake. It's the same Ed25519 protocol, using a virtual reader.
+
+**If the phone can't open the page:** campus and guest Wi-Fi often block phone-to-laptop traffic.
+1. **Phone hotspot (preferred):** connect the laptop to the phone's hotspot and run `./start-mobile-docker.sh` again. The new IP goes into the QR code.
+2. **Public link (backup):** `./start-tunnel.sh` prints an `https://….trycloudflare.com` QR code that works on any network.
+   - While it runs, **anyone with the link** can open the phone app and send events.
+   - Stop it right after the demo: `docker compose stop tunnel`.
+
+**Native app (developers only, needs Node.js 18+ and Expo Go):**
 ```bash
 ./start-all.sh                # Linux / macOS: npm install (first run) + Expo with a QR code
 ./start-all.sh --tunnel       # phone on a different network

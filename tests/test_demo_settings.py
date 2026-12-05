@@ -23,20 +23,24 @@ ALICE_SUNDAY = {"timestamp": "2026-11-29T11:00:00Z", "entity": {"type": "user", 
 
 
 @contextmanager
-def ignore_weekend(value):
-    """Temporarily set (or remove) MTS_IGNORE_WEEKEND, then restore the old value."""
-    old = os.environ.get("MTS_IGNORE_WEEKEND")
+def setting(name, value):
+    """Temporarily set (or remove) an environment setting, then restore the old value."""
+    old = os.environ.get(name)
     if value is None:
-        os.environ.pop("MTS_IGNORE_WEEKEND", None)
+        os.environ.pop(name, None)
     else:
-        os.environ["MTS_IGNORE_WEEKEND"] = value
+        os.environ[name] = value
     try:
         yield
     finally:
         if old is None:
-            os.environ.pop("MTS_IGNORE_WEEKEND", None)
+            os.environ.pop(name, None)
         else:
-            os.environ["MTS_IGNORE_WEEKEND"] = old
+            os.environ[name] = old
+
+
+def ignore_weekend(value):
+    return setting("MTS_IGNORE_WEEKEND", value)
 
 
 def test_features_both_modes():
@@ -74,7 +78,41 @@ def test_scoring_both_modes():
         assert not any("weekend" in r for r in explain(ALICE_SUNDAY))
 
 
+def andrei_badge(ts):
+    return {"timestamp": ts, "entity": {"type": "user", "id": "u-andrei"}, "event_type": "badge_swipe",
+            "details": {"zone": "server_room", "result": "granted", "country": "RO"}}
+
+
+def test_ignore_hours():
+    """MTS_IGNORE_HOURS=1: a LIVE event (now) is not judged on its hour; a scenario event with an
+    old night timestamp still is. Pretend the pitch is Monday 7 Dec, 20:00 Romania (18:00 UTC)."""
+    from datetime import datetime, timezone
+    import ai.features as features
+
+    live = andrei_badge("2026-12-07T18:00:00Z")      # 20:00 Romania, "right now"
+    night = andrei_badge("2026-12-07T02:00:00Z")     # 04:00 Romania, scenario timestamp (16 h ago)
+    real_now = features._now
+    features._now = lambda: datetime(2026, 12, 7, 18, 0, tzinfo=timezone.utc)
+    try:
+        with setting("MTS_IGNORE_HOURS", None):      # default: OFF -> evening tap looks unusual
+            off = score_many([live])[0]
+            assert any("unusual hour" in r for r in explain(live))
+        with setting("MTS_IGNORE_HOURS", "1"):       # ON
+            on = score_many([live])[0]
+            assert extract_features(live, {"_all": {"usual_hours": [9], "works_weekends": False,
+                                                    "avg_download_mb": 1, "devices": [], "countries": []}}
+                                    )["hour_distance"] == 0
+            assert not any("unusual hour" in r for r in explain(live))
+            assert on["final"] < 30 < off["final"]
+            # The scenario's night event is NOT live -> still unusual hour, still raised.
+            assert any("unusual hour" in r for r in explain(night))
+            assert score_many([night])[0]["final"] >= 50
+    finally:
+        features._now = real_now
+
+
 if __name__ == "__main__":
     test_features_both_modes()
     test_scoring_both_modes()
-    print("test_features_both_modes + test_scoring_both_modes passed")
+    test_ignore_hours()
+    print("test_features_both_modes + test_scoring_both_modes + test_ignore_hours passed")

@@ -87,7 +87,20 @@ export default function ControlRoomScreen() {
     }
   };
 
-  const decide = async (action: PendingAction, approve: boolean) => {
+  const decide = (action: PendingAction, approve: boolean) => {
+    if (approve) {
+      send(action, true);
+      return;
+    }
+    // Rejecting needs a confirmation: after each decision the list refreshes and the next
+    // action moves under your finger, so quick taps could reject several by accident.
+    Alert.alert('Reject this action?', `${action.type.replace(/_/g, ' ')} → ${action.target}`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Reject', style: 'destructive', onPress: () => send(action, false) },
+    ]);
+  };
+
+  const send = async (action: PendingAction, approve: boolean) => {
     setBusy(action.id);
     try {
       await (approve ? api.approve(action.id) : api.reject(action.id));
