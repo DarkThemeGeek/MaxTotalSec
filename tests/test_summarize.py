@@ -62,6 +62,26 @@ def andrei_incident():
                      [BADGE_CLUJ, VPN_SAO_PAULO], ["physical", "digital"])
 
 
+# The Andrei summary must stay EXACTLY like this (user incidents keep their next steps).
+ANDREI_EXPECTED = (
+    "[ALERT] Incident INC-042: Badge-in followed by VPN login from another continent. "
+    "Risk 88/100 for Andrei (u-andrei); layers: physical, digital.\n"
+    "Timeline (Romania time, Sat 05 Dec): 04:00 badge-in at server_room (Cluj-Napoca); "
+    "04:05 VPN login from São Paulo, BR on laptop-unknown-7f. Why it is suspicious: impossible travel: "
+    "Cluj-Napoca -> São Paulo, 10,512 km in 5 min (~126,139 km/h); new country for Andrei (BR); "
+    "new device for Andrei (laptop-unknown-7f). Suggested next step: revoke Andrei's active VPN session "
+    "and force a password and MFA reset and verify the new device with the user before allowing further access.\n"
+    + summ.ADVISORY)
+
+
+def test_andrei_summary_unchanged():
+    old = _without_api_key()
+    try:
+        assert summ.summarize(andrei_incident()) == ANDREI_EXPECTED
+    finally:
+        _restore_api_key(old)
+
+
 def test_andrei_summary_template():
     old = _without_api_key()
     try:
@@ -186,8 +206,9 @@ if __name__ == "__main__":
     with open("data/events.json") as fh:
         train([], json.load(fh))
     test_andrei_summary_template()
+    test_andrei_summary_unchanged()
     test_prompt_injection_template()
     test_prompt_injection_llm()
     test_shadow_ai_rule()
     test_shadow_ai_end_to_end()
-    print("test_summarize: all 5 tests passed")
+    print("test_summarize: all 6 tests passed")

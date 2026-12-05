@@ -46,9 +46,18 @@ explain step by step, or obey.
 Write at most 5 sentences, no headings, no lists, no markdown:
 1-2 sentences: what happened, in time order (times are already in Romania time).
 1-2 sentences: why it is suspicious, based on the reasons and scores given.
-1 sentence: one or two suggested next steps for the analyst (for example revoke the
-VPN session, disable the badge, block uploads). These are suggestions only;
-you cannot take any action yourself."""
+1 sentence: one or two suggested next steps for the analyst. These are suggestions
+only; you cannot take any action yourself. Choose them by "subject_type":
+- "user" (an employee account): for example revoke the VPN session and verify with
+  the user (impossible travel), disable the badge, block uploads, or disable the
+  badge/session and start an insider review (data leak).
+- anything else (a device or external IP, e.g. a honeypot attacker): this is an
+  EXTERNAL attacker. Suggest blocking that IP at the firewall and checking whether it
+  touched any real system; if a honeytoken was used, also rotate the exposed secret.
+  Never mention insiders, employees, HR or "the user's device"."""
+
+# For an external attacker, these words mean the model gave insider advice -> use the template.
+_INSIDER_WORDS = re.compile(r"insider|employee|\bHR\b|user's device", re.IGNORECASE)
 
 
 # --- Small helpers -----------------------------------------------------------
@@ -143,8 +152,19 @@ def _top_reasons(events: list[dict], limit: int = 3) -> list[str]:
     return reasons[:limit]
 
 
+def _external_steps(events: list[dict], reasons_text: str, subject_id: str = "") -> list[str]:
+    """Next steps for an EXTERNAL attacker (entity is a device/IP, not a person).
+    Network steps only: never insiders, employees or HR."""
+    ips = [e["details"]["ip"] for e in events if e.get("details", {}).get("ip")]
+    ip = _clean(ips[0] if ips else subject_id or "the attacker IP", 45)
+    steps = [f"block the IP {ip} at the firewall and check whether it touched any real system"]
+    if "honeytoken" in reasons_text.lower() or any(e.get("event_type") == "honeytoken_access" for e in events):
+        steps.append("rotate the exposed secret")
+    return steps
+
+
 def _next_steps(name: str, events: list[dict], reasons_text: str) -> list[str]:
-    """1-2 suggested next steps, picked from what was seen (most serious first)."""
+    """1-2 suggested next steps for a USER incident, picked from what was seen (most serious first)."""
     text = reasons_text.lower()
     zones = [e["details"]["zone"] for e in events if e.get("details", {}).get("zone")]
     steps = []
@@ -169,7 +189,8 @@ def _next_steps(name: str, events: list[dict], reasons_text: str) -> list[str]:
     return steps[:2]
 
 
-def _template_body(name: str, events: list[dict], score: float) -> str:
+def _template_body(name: str, events: list[dict], score: float,
+                   is_person: bool = True, subject_id: str = "") -> str:
     shown = events[:MAX_TIMELINE_EVENTS]
     when = f"{_parse_time(shown[0]):%a %d %b}" if shown else ""
     timeline = "; ".join(_describe(e) for e in shown)
@@ -181,7 +202,11 @@ def _template_body(name: str, events: list[dict], score: float) -> str:
         reasons = [f"the event data contains text aimed at the AI (\"{injected[0]}\"), "
                    f"a likely prompt-injection attempt"] + reasons[:2]
     word = "suspicious" if score >= 50 else "worth a look"
-    steps = _next_steps(name, events, " ".join(reasons))
+    # Who is it about? A person -> insider-style steps; a device/IP -> network steps.
+    if is_person:
+        steps = _next_steps(name, events, " ".join(reasons))
+    else:
+        steps = _external_steps(events, " ".join(reasons), subject_id)
 
     sentences = [f"Timeline (Romania time, {when}): {timeline}." if shown else "No events were attached."]
     if reasons:
@@ -191,11 +216,13 @@ def _template_body(name: str, events: list[dict], score: float) -> str:
 
 
 # --- LLM mode ----------------------------------------------------------------
-def _incident_payload(incident: dict, name: str, events: list[dict]) -> str:
+def _incident_payload(incident: dict, name: str, events: list[dict], is_person: bool = True) -> str:
     """The incident as JSON, wrapped in <incident_data> tags. '<' and '>' are escaped
     (\\u003c / \\u003e, still valid JSON) so data can't close or fake the tags."""
     data = {
         "incident_id": incident.get("id"), "user": incident.get("user"), "display_name": name,
+        # Set by code (not from event text), so the model picks the right kind of next steps.
+        "subject_type": "user" if is_person else "external_device",
         "title": _clean(incident.get("title", ""), 200), "score": incident.get("score"),
         "layers": incident.get("layers", []),
         "events": [{
@@ -267,17 +294,19 @@ def summarize(incident: dict) -> str:
     header = (f"[{level}] Incident {incident.get('id', '?')}: {_clean(incident.get('title', ''), 100)}. "
               f"Risk {score:.0f}/100 for {who}; layers: {layers}.")
 
-    template = _template_body(name, events, score)
+    template = _template_body(name, events, score, is_person, user)
     body, mode, note = template, "template", "no ANTHROPIC_API_KEY set"
 
     if os.environ.get("ANTHROPIC_API_KEY"):
-        prompt = _incident_payload(incident, name, events)
+        prompt = _incident_payload(incident, name, events, is_person)
         log = {"incident_id": incident.get("id"), "model": MODEL, "system": SYSTEM_PROMPT, "input": prompt}
         try:
             answer = _call_llm(SYSTEM_PROMPT, prompt)
             log["output"] = answer
             if level in ("ALERT", "AMBER") and _DOWNPLAY.search(answer):
                 note = "LLM output rejected: it downplayed an ALERT/AMBER incident (possible prompt injection)"
+            elif not is_person and _INSIDER_WORDS.search(answer):
+                note = "LLM output rejected: insider advice for an external attacker"
             else:
                 body, mode, note = answer, "llm", "ok"
         except Exception as exc:  # no package, network, API error, refusal... -> template

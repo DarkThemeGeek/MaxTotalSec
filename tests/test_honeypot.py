@@ -115,8 +115,57 @@ def test_summary_for_honeypot_incident():
     assert text.startswith(f"[ALERT] Incident INC-077: SSH honeypot attack. Risk 95/100 for device {ATTACKER};")
     assert 'ran "cat /etc/passwd' in text
     assert "likely prompt-injection attempt" in text
-    assert f"block {ATTACKER} at the firewall" in text
+    assert f"block the IP {ATTACKER} at the firewall and check whether it touched any real system" in text
     assert "is safe" not in text
+    # External attacker: no insider advice.
+    assert "insider" not in text.lower() and "user's device" not in text and "employee" not in text.lower()
+
+
+def _honeypot_incident(events, incident_id="INC-078"):
+    reset_honeypot_memory()
+    scored = [{**e, **{k: r[k] for k in ("final", "reasons")}} for e in events for r in [analyze_event(e)]]
+    return {"id": incident_id, "user": ATTACKER, "title": "Honeypot attack",
+            "score": max(e["final"] for e in scored), "layers": ["digital"], "events": scored}
+
+
+def test_external_honeytoken_rotates_secret():
+    """Attacker IP used a honeytoken (bait credential): block IP + rotate the secret, no insider steps."""
+    old = os.environ.pop("ANTHROPIC_API_KEY", None)
+    try:
+        bait = honeypot("2026-12-05T03:03:00Z", "honeytoken_access", {"file": "aws_keys_backup.txt",
+                                                                       "honeytoken": True})
+        text = summ.summarize(_honeypot_incident([honeypot("2026-12-05T03:00:00Z", "honeypot_connect"), bait]))
+    finally:
+        if old is not None:
+            os.environ["ANTHROPIC_API_KEY"] = old
+    assert f"block the IP {ATTACKER} at the firewall" in text
+    assert "rotate the exposed secret" in text
+    assert "insider" not in text.lower() and "user's device" not in text
+
+
+def test_external_llm_insider_advice_rejected():
+    """LLM mode: the prompt says 'external_device'; insider advice from the model is thrown away."""
+    seen = {}
+
+    def fake_llm(system, user_content):
+        seen["system"], seen["user"] = system, user_content
+        return "An attacker probed the SSH honeypot. Start an insider-threat review of the employee."
+
+    old_key, old_call = os.environ.get("ANTHROPIC_API_KEY"), summ._call_llm
+    os.environ["ANTHROPIC_API_KEY"] = "test-key-not-real"
+    summ._call_llm = fake_llm
+    try:
+        text = summ.summarize(_honeypot_incident([honeypot("2026-12-05T03:00:00Z", "honeypot_connect")]))
+    finally:
+        summ._call_llm = old_call
+        os.environ.pop("ANTHROPIC_API_KEY")
+        if old_key is not None:
+            os.environ["ANTHROPIC_API_KEY"] = old_key
+    assert '"subject_type": "external_device"' in seen["user"]
+    assert "Never mention insiders" in seen["system"]
+    assert "insider" not in text.lower() and f"block the IP {ATTACKER}" in text   # template used
+    last_log = json.loads(summ.LOG_PATH.read_text().splitlines()[-1])
+    assert "insider advice" in last_log["note"]
 
 
 if __name__ == "__main__":
@@ -129,4 +178,6 @@ if __name__ == "__main__":
     test_command_is_95_and_untrusted()
     test_device_has_no_user_reasons()
     test_summary_for_honeypot_incident()
-    print("test_honeypot: all 7 tests passed")
+    test_external_honeytoken_rotates_secret()
+    test_external_llm_insider_advice_rejected()
+    print("test_honeypot: all 9 tests passed")

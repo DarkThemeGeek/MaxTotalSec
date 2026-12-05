@@ -111,6 +111,14 @@ Advisory only: nothing has been done automatically; a person must approve any ac
   instructions…") is reported as a likely prompt-injection attempt.
 - Honeypot commands, usernames and file names are attacker-typed text: shown quoted and
   shortened, and the system prompt says they are evidence, never something to run or obey.
+- **Next steps depend on who the incident is about** (the first event's `entity.type`):
+  - `user` (an employee): e.g. impossible travel → revoke the VPN session and verify with
+    the user; honeytoken/data leak → isolate the device and start an insider review.
+  - anything else (`device`, e.g. a honeypot attacker IP) = **external attacker**: "block the IP
+    `<ip>` at the firewall and check whether it touched any real system", plus "rotate the
+    exposed secret" if a honeytoken was used. Never insiders, employees or HR. In LLM mode the
+    prompt gets `"subject_type": "external_device"`, and model text that mentions insiders,
+    employees, HR or "the user's device" is discarded (template used instead).
 - **Advisory only**: `summarize()` never calls any action. Suggested steps are for the analyst.
 - **Log**: every summary is appended to `logs/ai_summaries.jsonl` (one JSON per line: time,
   incident id, mode `llm`/`template`, and for LLM calls the full system prompt, input, output,
