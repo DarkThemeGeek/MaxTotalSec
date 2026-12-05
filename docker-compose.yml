@@ -31,6 +31,8 @@ services:
     container_name: mts-worker
     command: python -m backend.worker.consumer
     env_file: .env
+    environment:
+      MTS_IGNORE_WEEKEND: "1"
     depends_on:
       postgres:
         condition: service_healthy
