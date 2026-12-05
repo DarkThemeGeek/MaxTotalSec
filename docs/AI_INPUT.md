@@ -39,7 +39,7 @@ Note: `python -m ai.model` (the demo) resets it.)
 | `country` | `new_country`: never seen for this user. Rule: → at least **70** | `new_country` = 0 (no rule) |
 | `lat`, `lon` | Impossible travel: distance from the user's last known location ÷ time > 900 km/h (jumps < 100 km ignored). Rule: → at least **85** | No travel check, and the last known location is not updated |
 | `city` | Text in the impossible-travel reason | Shown as `?` |
-| *(derived)* weekend | Weekend in Romania time + the user doesn't usually work weekends (< 2 weekend days in training). Rule: → at least **50** (amber, not an alert) | Uses `timestamp` only |
+| *(derived)* weekend | Weekend in Romania time + the user doesn't usually work weekends (< 2 weekend days in training). Rule: → at least **50** (amber, not an alert). Switched off by `MTS_IGNORE_WEEKEND=1`, see [Settings](#settings) | Uses `timestamp` only |
 | `signature_valid` | `false` = cloned or fake badge. Rule: → at least **90** | No rule (only an explicit `false` fires) |
 | `honeytoken` | `true` = bait file/credential touched. Rule: → **100** | No rule (unless `event_type` is `honeytoken_access`) |
 | `reader_id` | Text in the invalid-signature reason | Shown as `reader` |
@@ -51,6 +51,22 @@ Note: `python -m ai.model` (the demo) resets it.)
 
 Usual active hours (an hour counts only if active on ≥ 2 different days), works weekends
 (≥ 2 weekend days), average download MB, known devices, known countries, display name.
+
+## Settings
+
+Environment variables, read every time an event is scored (no restart needed).
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MTS_IGNORE_WEEKEND` | off | **Demo setting.** `1` = treat every event as a weekday when scoring: `is_weekend` and `unusual_weekend` become 0, so the weekend rule (50) and the "weekend …" reason never appear. Any other value, or not set = normal behaviour. Useful when the live demo happens on a weekend. Hours (e.g. 04:00) are still judged normally. |
+
+```bash
+MTS_IGNORE_WEEKEND=1 .venv/bin/python -m ai.model     # macOS / Linux
+set MTS_IGNORE_WEEKEND=1                               # Windows (cmd), then run as usual
+```
+
+Set it the same way when training and when scoring. If it's on during `train()`, the model
+never sees "unusual weekend" examples, and that stays true for the saved model.
 
 ## Output of `analyze_event(event)`
 

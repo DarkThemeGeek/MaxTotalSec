@@ -9,6 +9,7 @@ Two kinds of features:
             hour_distance, unusual_weekend, download_ratio, new_device, new_country
 """
 
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -25,6 +26,13 @@ ALL_USERS = "_all"
 # Something counts as a "habit" only if it happened on at least this many different days.
 # (One late evening or one weekend visit is not yet a habit.)
 MIN_HABIT_DAYS = 2
+
+
+def ignore_weekend() -> bool:
+    """Demo setting: MTS_IGNORE_WEEKEND=1 -> treat every event as a weekday when scoring
+    (is_weekend = unusual_weekend = 0, so the weekend rule and weekend reason don't fire).
+    Default OFF. Read on every call, so it can be switched without restarting."""
+    return os.environ.get("MTS_IGNORE_WEEKEND") == "1"
 
 
 def _parse_time(event: dict) -> datetime:
@@ -88,6 +96,8 @@ def extract_features(event: dict, baselines: dict | None = None) -> dict:
     hour = ts.hour                                                    # 0-23
     is_off_hours = 1 if (hour < WORK_START or hour >= WORK_END) else 0
     is_weekend = 1 if ts.weekday() >= 5 else 0                        # Sat=5, Sun=6
+    if ignore_weekend():
+        is_weekend = 0                                                # demo setting: every day is a weekday
     download_mb = float(details.get("size_mb", 0))                    # 0 if not a download
 
     features = {
