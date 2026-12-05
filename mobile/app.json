@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "MaxTotalSec Physical Layer",
+    "slug": "max-total-sec-physical",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "MaxTotalSec needs Bluetooth to authenticate with badge readers and door sensors.",
+        "NSBluetoothPeripheralUsageDescription": "MaxTotalSec uses Bluetooth to act as your secure badge.",
+        "NSLocationWhenInUseUsageDescription": "Location is used for Bluetooth scanning (required by iOS)."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "permissions": [
+        "BLUETOOTH_SCAN",
+        "BLUETOOTH_CONNECT",
+        "BLUETOOTH_ADVERTISE",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-bluetooth",
+        {
+          "bluetoothAlwaysPermission": "Allow MaxTotalSec to use Bluetooth to authenticate with physical readers."
+        }
+      ]
+    ]
+  }
+}
