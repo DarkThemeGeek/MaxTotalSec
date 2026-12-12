@@ -117,6 +117,11 @@ db/           PostgreSQL schema and seed data
 data/         Synthetic training data
 docs/         Architecture, AI, security, configuration, API contract
 tests/        Unit and integration tests
+mosquitto/    MQTT broker configuration
+start-all.sh / start-all.ps1   Start everything (Mac/Linux / Windows)
+stop-all.sh / stop-all.ps1     Stop everything
+start-mobile-docker.sh         Start only the phone app
+start-tunnel.sh                Public link for testing on phones (demo only)
 ```
 
 ## Testing
